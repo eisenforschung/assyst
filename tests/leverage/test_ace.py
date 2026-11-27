@@ -1,0 +1,194 @@
+import numpy as np
+import pytest
+from ase.build import bulk
+
+try:
+    import pyace
+except ImportError:
+    pyace = None
+
+from assyst.subset.leverage import AceFeaturizer, design_matrix, select
+
+requires_pyace = pytest.mark.skipif(pyace is None, reason="pyace not installed")
+
+
+@pytest.fixture
+def ace():
+    return AceFeaturizer(("Al",), n_radial=(6, 3, 2), l_max=(0, 2, 2), cutoff=6.0)
+
+
+@pytest.fixture
+def aluminium(rng):
+    structure = bulk("Al", cubic=True).repeat((2, 1, 1))
+    structure.rattle(stdev=0.1, rng=rng)
+    return structure
+
+
+@requires_pyace
+def test_ace_validation():
+    with pytest.raises(ValueError):
+        AceFeaturizer(())
+    with pytest.raises(ValueError):
+        AceFeaturizer(("Al", "Al"))
+    with pytest.raises(ValueError):
+        AceFeaturizer(("Al",), n_radial=(4, 2), l_max=(0, 2, 2))
+    with pytest.raises(ValueError):
+        AceFeaturizer(("Al",), n_radial=(), l_max=())
+    with pytest.raises(ValueError):
+        AceFeaturizer(("Al",), n_radial=(0,), l_max=(0,))
+    with pytest.raises(ValueError):
+        AceFeaturizer(("Al",), n_radial=(4, 2), l_max=(0, -1))
+    with pytest.raises(ValueError):
+        AceFeaturizer(("Al",), n_radial=(4, 2), l_max=(1, 2))
+    with pytest.raises(ValueError):
+        AceFeaturizer(("Al",), cutoff=0.0)
+    with pytest.raises(ValueError):
+        AceFeaturizer(("Al",), n_functions_per_element=0)
+    with pytest.raises(ValueError, match="together"):
+        AceFeaturizer(("Al",), n_radial=(4, 2))
+    with pytest.raises(ValueError, match="together"):
+        AceFeaturizer(("Al",), l_max=(0, 2))
+    with pytest.raises(FileNotFoundError):
+        AceFeaturizer(("Al",), potential="does-not-exist.yaml")
+    with pytest.raises(FileNotFoundError):
+        AceFeaturizer.from_potential("does-not-exist.yaml")
+
+
+@requires_pyace
+def test_ace_defaults_match_pacemaker_template():
+    """The default basis must be the one ``pacemaker -t`` writes, with no functions_per_element filter."""
+    featurizer = AceFeaturizer(("Al",))
+    assert featurizer.n_radial is None and featurizer.l_max is None, "Default must defer to the template blocks!"
+    assert featurizer.cutoff == 7.0
+    assert featurizer.radial_base == "SBessel"
+    assert featurizer.radial_parameters == (5.25,)
+    assert featurizer.n_functions_per_element is None, "The template's filter must be off by default!"
+    # the untruncated template basis; a change here means the pyace defaults moved
+    assert featurizer.n_features == 945
+    assert AceFeaturizer(("Al", "Cu")).n_features == 4452
+
+
+@requires_pyace
+def test_ace_functions_per_element_truncates():
+    assert AceFeaturizer(("Al",), n_functions_per_element=200).n_features == 200
+    assert AceFeaturizer(("Al",)).n_features > 200, "Truncation must actually drop functions!"
+
+
+@requires_pyace
+def test_ace_from_potential(tmp_path, aluminium):
+    """A featurizer built from a saved basis must reproduce the basis it was saved from."""
+    from assyst.subset.leverage.ace import _ace_engine
+
+    source = AceFeaturizer(("Al",), n_radial=(6, 3, 2), l_max=(0, 2, 2), cutoff=6.0)
+    path = tmp_path / "potential.yaml"
+    _ace_engine(source)[0].save(str(path))
+
+    loaded = AceFeaturizer.from_potential(path)
+    assert loaded.elements == ("Al",), "Elements must come from the potential!"
+    assert loaded.potential == str(path)
+    assert loaded.n_features == source.n_features
+    assert np.allclose(loaded(aluminium), source(aluminium))
+    assert np.allclose(loaded.gradient(aluminium), source.gradient(aluminium))
+
+
+@requires_pyace
+def test_ace_from_potential_rejects_element_mismatch(tmp_path):
+    """Declaring elements the potential was not fitted for must not silently mislabel the feature blocks."""
+    from assyst.subset.leverage.ace import _ace_engine
+
+    source = AceFeaturizer(("Al",), n_radial=(4, 2), l_max=(0, 2), cutoff=6.0)
+    path = tmp_path / "potential.yaml"
+    _ace_engine(source)[0].save(str(path))
+
+    mismatched = AceFeaturizer(("Al", "Cu"), potential=str(path))
+    with pytest.raises(ValueError, match="fitted for elements"):
+        _ = mismatched.n_features
+
+
+@requires_pyace
+def test_ace_from_potential_rejects_non_basis(tmp_path):
+    path = tmp_path / "not-a-potential.yaml"
+    path.write_text("hello: world\n")
+    with pytest.raises(ValueError, match="C-tilde"):
+        AceFeaturizer.from_potential(path)
+
+
+@requires_pyace
+def test_ace_shapes(ace, aluminium):
+    assert ace.n_features > len(ace.n_radial), "The basis must hold more than one function per body order!"
+    assert ace(aluminium).shape == (len(aluminium), ace.n_features)
+    assert ace.gradient(aluminium).shape == (len(aluminium), 3, ace.n_features)
+
+
+@requires_pyace
+def test_ace_matches_pyace_design_row(ace, aluminium):
+    """The summed per-atom features must be exactly pyace's own energy design row."""
+    import pyace.linearacefit as plf
+    from pyace.atomicenvironment import aseatoms_to_atomicenvironment
+
+    from assyst.subset.leverage.ace import _ace_engine
+
+    basis, _, calculator, n_features, shifts = _ace_engine(ace)
+    plf.g_calc, plf.g_func_ind_shift, plf.g_nfunc = calculator, shifts, n_features
+    environment = aseatoms_to_atomicenvironment(
+        aluminium, cutoff=basis.cutoffmax, elements_mapper_dict=basis.elements_to_index_map
+    )
+    energy_row, _ = plf.compute_b_grad_ae(environment)
+    np.testing.assert_allclose(
+        ace(aluminium).sum(axis=0), energy_row, atol=1e-12,
+        err_msg="Summed ACE features must reproduce pyace's energy design row!",
+    )
+
+
+@requires_pyace
+def test_ace_gradient_finite_differences(ace, aluminium):
+    gradient = ace.gradient(aluminium)
+    step = 1e-5
+    for atom in range(len(aluminium)):
+        for direction in range(3):
+            plus, minus = aluminium.copy(), aluminium.copy()
+            plus.positions[atom, direction] += step
+            minus.positions[atom, direction] -= step
+            finite_difference = (ace(plus).sum(axis=0) - ace(minus).sum(axis=0)) / (2 * step)
+            np.testing.assert_allclose(
+                gradient[atom, direction], finite_difference, atol=1e-5,
+                err_msg="Analytic ACE gradient must match finite differences!",
+            )
+
+
+@requires_pyace
+def test_ace_species_blocks():
+    """Each element gets its own block of basis functions."""
+    featurizer = AceFeaturizer(("Al", "Cu"), n_radial=(4, 2), l_max=(0, 2))
+    structure = bulk("AlCu", "rocksalt", a=5.0, cubic=True)
+    features = featurizer(structure)
+    aluminium = np.array([s == "Al" for s in structure.symbols])
+    for mask in (aluminium, ~aluminium):
+        used = np.flatnonzero((features[mask] != 0).any(axis=0))
+        other = np.flatnonzero((features[~mask] != 0).any(axis=0))
+        assert not set(used) & set(other), "Species blocks must not overlap!"
+
+
+@requires_pyace
+def test_ace_unknown_element(ace):
+    with pytest.raises(ValueError, match="Cu"):
+        ace(bulk("Cu"))
+
+
+@requires_pyace
+def test_ace_picklable(ace, aluminium):
+    import pickle
+
+    restored = pickle.loads(pickle.dumps(ace))
+    assert restored == ace
+    np.testing.assert_allclose(restored(aluminium), ace(aluminium))
+
+
+@requires_pyace
+def test_ace_drives_selection(ace, aluminium):
+    pool = [aluminium, aluminium.repeat((1, 2, 1)), bulk("Al", cubic=True)]
+    matrix, owners = design_matrix(pool, ace, force_weight=0.1)
+    assert matrix.shape[1] == ace.n_features
+    assert len(owners) == len(pool) + 3 * sum(len(s) for s in pool)
+    selected = select(pool, number=2, featurizer=ace, rng=0)
+    assert len(set(selected.tolist())) == 2

@@ -36,9 +36,17 @@ from conda-forge.
 
 The example notebooks also fit simple Atomic Cluster Expansion models, though not technically part of the ASSYST
 workflow.
-:class:`~assyst.leverage.AceFeaturizer`, which scores structures on the same linear ACE basis such a fit would use,
-needs it as well; the rest of :mod:`assyst.leverage` does not.
-You will need to install the ``python-ace`` conda-forge package or follow the
+Subsetting via leverage scores requires ACE or your own :class:`~assyst.subset.leverage.Featurizer`:
+:class:`~assyst.subset.leverage.AceFeaturizer` scores structures on the same linear ACE basis such a fit would use,
+while :class:`~assyst.subset.leverage.RadialFeaturizer` and the rest of :mod:`assyst.subset.leverage` need nothing
+beyond the base install.
+
+When using pip, you can install ACE with the ``ace`` optional dependency
+
+.. code-block:: bash
+
+   pip install assyst[ace]
+
+``python-ace`` ships wheels up to CPython 3.13, so on newer pythons install the ``python-ace`` conda-forge package
+instead or follow the
 `instructions <https://pacemaker.readthedocs.io/en/latest/pacemaker/install/>`_.
-The PyPI release of ``python-ace`` only ships a CPython 3.9 wheel, so it cannot be installed on the python versions
-``assyst`` supports and there is no ``pip`` extra for it.

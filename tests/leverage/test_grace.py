@@ -1,10 +1,10 @@
 """End-to-end test of leverage-score training set reduction on data derived from a universal GRACE model.
 
 Runs the full ASSYST pipeline (symmetric structures -> relaxation -> perturbation), labels the resulting pool with
-the universal GRACE foundation model, and reduces it with :mod:`assyst.leverage`.  The reference data is therefore
-real MLIP output, not synthetic.
+the universal GRACE foundation model, and reduces it with :mod:`assyst.subset.leverage`.  The reference data is
+therefore real MLIP output, not synthetic.
 
-Requires `tensorpotential` and downloads the GRACE model on first run.
+Requires `tensorpotential`.
 """
 
 import numpy as np
@@ -14,7 +14,9 @@ from ase.calculators.singlepoint import SinglePointCalculator
 from assyst.calculators import Grace
 from assyst.crystals import Formulas, sample
 from assyst.filters import DistanceFilter, VolumeFilter
-from assyst.leverage import (
+from assyst.perturbations import Rattle, Stretch, perturb
+from assyst.relaxations import FullRelax, VolumeRelax, relax
+from assyst.subset.leverage import (
     RadialFeaturizer,
     configuration_leverage,
     design_matrix,
@@ -23,8 +25,6 @@ from assyst.leverage import (
     summarize,
     trace,
 )
-from assyst.perturbations import Rattle, Stretch, perturb
-from assyst.relaxations import FullRelax, VolumeRelax, relax
 
 try:
     import tensorpotential

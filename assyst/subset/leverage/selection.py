@@ -1,0 +1,114 @@
+"""Drawing a subset of a structure pool from its leverage scores."""
+
+from math import ceil
+from typing import Iterable, Union
+
+import numpy as np
+from ase import Atoms
+
+from .featurizers import Featurizer, RadialFeaturizer
+from .scores import configuration_leverage
+
+
+def sample_without_replacement(
+    weights: np.ndarray,
+    number: int,
+    rng: Union[int, np.random.Generator, None] = None,
+) -> np.ndarray:
+    """Draw indices without replacement with probability proportional to `weights`.
+
+    Successively draws one index at a time with probabilities renormalized over the remaining ones.
+
+    Args:
+        weights (:class:`numpy.ndarray`): non-negative selection weights
+        number (:class:`int`): how many indices to draw
+        rng (:class:`int`, :class:`numpy.random.Generator`): seed or random number generator
+
+    Returns:
+        :class:`numpy.ndarray`: ``(number,)`` drawn indices, in draw order
+
+    Raises:
+        ValueError: if weights are negative or fewer weights are positive than draws are requested
+    """
+    weights = np.asarray(weights, dtype=float).copy()
+    if weights.ndim != 1:
+        raise ValueError(f"weights must be 1D, not of shape {weights.shape}!")
+    if (weights < 0).any():
+        raise ValueError("weights must be non-negative!")
+    if not 0 <= number <= len(weights):
+        raise ValueError(f"number must be in range [0, {len(weights)}], not {number}!")
+    positive = np.count_nonzero(weights)
+    if number > positive:
+        raise ValueError(f"Cannot draw {number} indices, only {positive} weights are positive!")
+    rng = np.random.default_rng(rng)
+    drawn = np.empty(number, dtype=int)
+    for k in range(number):
+        drawn[k] = rng.choice(len(weights), p=weights / weights.sum())
+        weights[drawn[k]] = 0.0
+    return drawn
+
+
+def select(
+    structures: Iterable[Atoms],
+    fraction: float | None = None,
+    number: int | None = None,
+    featurizer: Featurizer | None = None,
+    energy_weight: float = 1.0,
+    force_weight: float | None = None,
+    regularization: float = 1e-8,
+    tikhonov: np.ndarray | None = None,
+    rng: Union[int, np.random.Generator, None] = None,
+) -> np.ndarray:
+    """Select a leverage-guided subset of a structure pool.
+
+    Computes per-structure leverage scores and samples structures without replacement with probability proportional
+    to their score.  With the default ``force_weight=None`` this is the *energy-CUR* mode of the paper; passing e.g.
+    ``force_weight=0.1`` (together with the default ``energy_weight=1.0``) adds force rows to the design matrix and
+    corresponds to the *block-CUR* mode.
+
+    >>> pool = [...]                               # doctest: +SKIP
+    >>> subset = [pool[i] for i in select(pool, fraction=0.3, rng=42)]    # doctest: +SKIP
+
+    Args:
+        structures (:class:`collections.abc.Iterable` of :class:`ase.Atoms`): candidate pool
+        fraction (:class:`float`): fraction of the pool to select, in ``(0, 1]``; rounded up to full structures
+        number (:class:`int`): number of structures to select; give either this or `fraction`
+        featurizer (:class:`.Featurizer` or None): computes the per-atom features; by default a
+            :class:`.RadialFeaturizer` covering all elements in the pool
+        energy_weight (:class:`float`): weight of energy rows
+        force_weight (:class:`float` or None): weight of force rows; if None only energy rows enter and the
+            featurizer needs not implement gradients
+        regularization (:class:`float`): Tikhonov parameter, see :func:`.leverage_scores`
+        tikhonov (:class:`numpy.ndarray` or None): diagonal regularization operator, see :func:`.leverage_scores`
+        rng (:class:`int`, :class:`numpy.random.Generator`): seed or random number generator
+
+    Returns:
+        :class:`numpy.ndarray`: indices of the selected structures into the pool, in draw order
+
+    Raises:
+        ValueError: if not exactly one of `fraction` and `number` is given, or it is out of range
+    """
+    structures = list(structures)
+    if (fraction is None) == (number is None):
+        raise ValueError("Give exactly one of fraction and number!")
+    if fraction is not None:
+        if not 0 < fraction <= 1:
+            raise ValueError(f"fraction must be in range (0, 1], not {fraction}!")
+        number = ceil(fraction * len(structures))
+    if featurizer is None:
+        featurizer = RadialFeaturizer(tuple(sorted({str(sym) for s in structures for sym in s.symbols})))
+    scores = configuration_leverage(
+        structures,
+        featurizer,
+        energy_weight=energy_weight,
+        force_weight=force_weight,
+        regularization=regularization,
+        tikhonov=tikhonov,
+    )
+    return sample_without_replacement(scores, number, rng=rng)
+
+
+__all__ = [
+    "sample_without_replacement",
+    "select",
+]

@@ -8,7 +8,7 @@ assyst
    relaxations
    perturbations
    filters
-   leverage
+   subset
    calculators
    plot
    utils
