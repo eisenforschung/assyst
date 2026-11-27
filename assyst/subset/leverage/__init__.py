@@ -24,7 +24,8 @@ installed.  Selecting on energy rows only corresponds to the *energy-CUR* mode o
 ``force_weight`` adds force rows and corresponds to the *block-CUR* mode.
 
 To see which part of an ASSYST pool a reduction keeps and which it drops, pass the selection to :func:`.trace` or
-:func:`.summarize`.
+:func:`.summarize`; both group structures by the step ASSYST recorded on them, read with
+:func:`assyst.utils.step_of`.
 
 Everything is re-exported here; the pieces live in
 
@@ -40,7 +41,7 @@ from .ace import PACEMAKER_FUNCTIONS, AceFeaturizer
 from .featurizers import Featurizer, RadialFeaturizer
 from .scores import configuration_leverage, design_matrix, leverage_scores
 from .selection import sample_without_replacement, select
-from .tracing import step_of, summarize, trace
+from .tracing import summarize, trace
 
 __all__ = [
     "Featurizer",
@@ -52,7 +53,6 @@ __all__ = [
     "configuration_leverage",
     "sample_without_replacement",
     "select",
-    "step_of",
     "trace",
     "summarize",
 ]

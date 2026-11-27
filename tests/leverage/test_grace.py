@@ -21,10 +21,10 @@ from assyst.subset.leverage import (
     configuration_leverage,
     design_matrix,
     select,
-    step_of,
     summarize,
     trace,
 )
+from assyst.utils import step_of
 
 try:
     import tensorpotential
@@ -61,9 +61,9 @@ def pool():
             rng=42,
         )
     )
-    settings = {"max_steps": 50, "force_tolerance": 1e-2}
-    volume_minima = list(relax(seeds, VolumeRelax(**settings), calculator))
-    minima = list(relax(volume_minima, FullRelax(**settings), calculator))
+    settings = {"max_steps": 50, "force_tolerance": 1e-2, "calculator": calculator}
+    volume_minima = list(relax(seeds, VolumeRelax(**settings)))
+    minima = list(relax(volume_minima, FullRelax(**settings)))
 
     filters = [DistanceFilter({"Al": 1.0}), VolumeFilter(6, 60)]
     rattled = list(

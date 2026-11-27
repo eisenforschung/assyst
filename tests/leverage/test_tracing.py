@@ -2,8 +2,8 @@ import numpy as np
 import pytest
 
 from assyst.perturbations import Rattle, Stretch
-from assyst.subset.leverage import RadialFeaturizer, select, step_of, summarize, trace
-from assyst.utils import update_uuid
+from assyst.subset.leverage import RadialFeaturizer, select, summarize, trace
+from assyst.utils import step_of, update_uuid
 
 RELAXED = "full_relax"
 """Step of a structure that went through a plain ASSYST run without being perturbed."""

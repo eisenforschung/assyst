@@ -6,29 +6,8 @@ import numpy as np
 import pandas as pd
 from ase import Atoms
 
-from ...utils import step_of as _workflow_step_of
+from ...utils import step_of
 from .scores import configuration_leverage
-
-
-def step_of(structure: Atoms) -> str:
-    """The ASSYST step a structure came from, as recorded in its metadata.
-
-    Reads the ``step`` key the workflow records, so generated, volume relaxed and fully relaxed structures report
-    ``pyxtal``, ``volume_relax`` and ``full_relax`` respectively, and perturbed ones their perturbation.  Structures
-    that ASSYST did not make report ``"unknown"``.
-
-    The key holds the most recent step only; the structures a configuration came from are in its ``lineage``.
-
-    Args:
-        structure (:class:`ase.Atoms`): structure to inspect
-
-    Returns:
-        :class:`str`: the name of the step
-
-    See Also:
-        :func:`assyst.utils.step_of`: the reader this delegates to
-    """
-    return _workflow_step_of(structure)
 
 
 def trace(
@@ -45,8 +24,11 @@ def trace(
         selected (:class:`collections.abc.Iterable` of :class:`int`): indices returned by :func:`.select`
         scores (:class:`numpy.ndarray` or None): per-structure leverage scores; computed with
             :func:`.configuration_leverage` if not given
-        step (callable): maps a structure to the name of the step that produced it; :func:`.step_of` by default.
-            Pass your own to coarsen the names, e.g. to fold every perturbation into one group
+        step (callable): maps a structure to the name of the step that produced it; by default
+            :func:`assyst.utils.step_of`, which reads the step ASSYST records itself, so generated, volume relaxed
+            and fully relaxed structures report ``pyxtal``, ``volume_relax`` and ``full_relax``, perturbed ones their
+            perturbation and structures ASSYST did not make ``unknown``.  Pass your own to coarsen the names, e.g. to
+            fold every perturbation into one group
         **kwargs: passed to :func:`.configuration_leverage` when `scores` is not given
 
     Returns:
@@ -101,7 +83,6 @@ def summarize(trace_frame: pd.DataFrame) -> pd.DataFrame:
 
 
 __all__ = [
-    "step_of",
     "trace",
     "summarize",
 ]
