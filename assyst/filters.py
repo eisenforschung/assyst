@@ -9,7 +9,6 @@ from collections import defaultdict
 from dataclasses import dataclass, KW_ONLY
 from itertools import combinations_with_replacement, product
 from math import nan, inf
-from numbers import Number
 from typing import Callable, Literal
 
 from ase import Atoms
@@ -65,19 +64,21 @@ class OrFilter(FilterBase):
 class DistanceFilter(FilterBase):
     """Filter structures that contain too close atoms.
 
-    Setting a radius to NaN allows all bonds involving this atom."""
+    Setting a radius to NaN allows all bonds involving this atom.  A single number sets the same radius for all
+    elements."""
 
     radii: dict[str, float]
 
-    def __post_init__(self):
-        if isinstance(self.radii, Number):
-            r = self.radii
-            self.radii = defaultdict(lambda: r)
+    # hand-written so that callers may pass a scalar while the field stays a dict; a kingdom for a real type system
+    def __init__(self, radii: dict[str, float] | float):
+        if not isinstance(radii, dict):
+            radii = dict.fromkeys((element for element in atomic_numbers if element != "X"), float(radii))
+        self.radii = radii
 
-    @staticmethod
-    def _element_wise_dist(structure: Atoms) -> dict[tuple[str, str], float]:
+    def _element_wise_dist(self, structure: Atoms) -> dict[tuple[str, str], float]:
         pair: dict[tuple[str, str], float] = defaultdict(lambda: inf)
-        for i, j, d in zip(*neighbor_list("ijd", structure, 5.0)):
+        cutoff = 2 * np.nanmax(np.fromiter(self.radii.values(), dtype=float), initial=2.5) + 0.1
+        for i, j, d in zip(*neighbor_list("ijd", structure, cutoff)):
             ei, ej = sorted((structure.symbols[i], structure.symbols[j]))
             pair[ei, ej] = min(d, pair[ei, ej])
         return pair
@@ -110,6 +111,9 @@ class DistanceFilter(FilterBase):
                 passed to Tol_matrix as is and used there to initialize radii of elements not explicitly set in this
                 filter
         """
+        # recover the case where we initialized a dict from a scalar
+        if len(self.radii) == len(atomic_numbers) - 1 and len(set(self.radii.values())) == 1:
+            return Tol_matrix.from_single_value(2 * self.radii["H"])
         return Tol_matrix(
             *(
                 (

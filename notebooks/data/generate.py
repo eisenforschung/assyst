@@ -19,16 +19,16 @@ structures = structures[::4]
 calc = MorsePotential(r0=2.556, epsilon=0.336, rho0=6.0)
 
 
-volset = VolumeRelax(max_steps=10, force_tolerance=1e-3)
-allset = FullRelax(max_steps=100, force_tolerance=1e-3)
+volset = VolumeRelax(max_steps=10, force_tolerance=1e-3, calculator=calc)
+allset = FullRelax(max_steps=100, force_tolerance=1e-3, calculator=calc)
 
-volmin = list(relax(structures, volset, calc))
-allmin = list(relax(volmin, allset, calc))
+volmin = list(relax(structures, volset))
+allmin = list(relax(volmin, allset))
 
 rattle = Rattle(.25) + Stretch(hydro=.05, shear=0.005)
 hydro = Stretch(hydro=.80, shear=.05)
 shear = Stretch(hydro=.05, shear=.20)
-stretch = RandomChoice(hydro, shear, .7)
+stretch = RandomChoice(hydro, shear, .3)
 mods = 1*[rattle] + 1*[stretch]
 
 f = VolumeFilter(300) & DistanceFilter({'Cu': 1., 'Zn': 1.}) & AspectFilter(6)

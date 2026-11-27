@@ -33,7 +33,7 @@ def test_full_workflow_lineage():
 
     # 3. Relax
     calc = Morse()
-    relaxed = list(relax([s2], Relax(max_steps=2), calc))
+    relaxed = list(relax([s2], Relax(max_steps=2, calculator=calc)))
     assert len(relaxed) == 1
     s3 = relaxed[0]
 
@@ -101,7 +101,7 @@ def test_relax_lineage():
     s.calc = Morse().get_calculator()
 
     rel = Relax(max_steps=1)
-    s_relaxed = rel.relax(s)
+    s_relaxed = rel(s)
 
     assert s_relaxed.info["uuid"] != "before-relax"
     assert s_relaxed.info["lineage"] == ["before-relax"]

@@ -2,17 +2,45 @@ Custom Relaxers
 ===============
 
 ASSYST's relaxation step is designed to be extensible.
+
+Setting the calculator
+-----------------------
+
+:class:`~assyst.relaxations.Relax` (and its subclasses) accept a
+``calculator`` field; setting it is the default way to tell a relaxer which
+energy/force engine to use, and it takes precedence over ``structure.calc``.
+Attaching a calculator directly to the :class:`~ase.Atoms` object and leaving
+``calculator`` unset is also understood, by the provided ASE-specific classes
+(:class:`~assyst.relaxations.Relax` and its subclasses) -- but setting
+``calculator`` on the ``Relax`` instance is preferred, since it configures the
+engine once rather than on every structure.  The top-level
+:func:`~assyst.relaxations.relax` function has no calculator concept of its
+own; everything, including the calculator, is configured on ``settings``
+alone:
+
+.. code-block:: python
+
+    from assyst.calculators import Morse
+    from assyst.relaxations import FullRelax, relax as assyst_relax
+
+    settings = FullRelax(max_steps=200, calculator=Morse())
+    relaxed = settings.relax(structure)                    # no `structure.calc` needed
+
+    # or, over many structures:
+    relaxed_structures = list(assyst_relax(my_structures, settings))
+
 If your preferred energy/force engine does not expose an ASE-compatible
-:class:`ase.calculators.calculator.Calculator`, you can still plug it into
-the workflow by subclassing :class:`assyst.relaxations.Relax` and overriding the
-:meth:`~assyst.relaxations.Relax.relax` method.
+:class:`ase.calculators.calculator.Calculator` at all, you can still plug it
+into the workflow by subclassing :class:`assyst.relaxations.Relax` and
+overriding the :meth:`~assyst.relaxations.Relax.relax` method, as below.
 
 When to subclass ``Relax``
 --------------------------
 
 The built-in :meth:`~assyst.relaxations.Relax.relax` implementation drives
 minimization through ASE's LBFGS optimizer and therefore requires an ASE
-calculator to be attached to the :class:`~ase.Atoms` object.
+calculator, whether set on ``Relax.calculator`` or attached directly to the
+:class:`~ase.Atoms` object.
 A custom subclass is the right tool when:
 
 * the external code has its own minimizer (e.g. a force-field engine with
@@ -27,6 +55,14 @@ The contract your override must satisfy:
 3. Return a new :class:`~ase.Atoms` object with a
    :class:`~ase.calculators.singlepoint.SinglePointCalculator` carrying the
    final energy, forces, and stress.
+4. If the relaxation does not reach ``force_tolerance`` within ``max_steps``,
+   prepare the final structure exactly as in 3., but raise
+   :class:`~assyst.relaxations.NotConvergedError` with it attached instead of
+   returning it.  Calling the relaxer instance, as :func:`~assyst.relaxations.relax`
+   does, catches the exception and records ``relax_converged`` in
+   :attr:`ase.Atoms.info` (see :doc:`metadata`); :func:`~assyst.relaxations.relax`
+   then keeps or drops the structure according to ``drop_unconverged``.
+   A structure that is returned normally counts as converged.
 
 Toy example
 -----------
@@ -42,7 +78,7 @@ optimisation to a hypothetical external library ``myengine``.
     from ase import Atoms
     from ase.calculators.singlepoint import SinglePointCalculator
 
-    from assyst.relaxations import Relax
+    from assyst.relaxations import NotConvergedError, Relax
     from assyst.utils import update_uuid
 
 
@@ -67,6 +103,7 @@ optimisation to a hypothetical external library ``myengine``.
         final_energy      : float   (eV)
         final_forces      : np.ndarray, shape (N, 3)  (eV/Å)
         final_stress      : np.ndarray, shape (6,)    (eV/Å³, Voigt order)
+        converged         : bool    whether ftol was reached within max_steps
         """
         # --- replace this block with actual engine calls ---
         n_atoms = len(positions)
@@ -74,8 +111,9 @@ optimisation to a hypothetical external library ``myengine``.
         final_energy = -float(n_atoms)          # 1 eV/atom binding
         final_forces = np.zeros((n_atoms, 3))   # converged → forces ≈ 0
         final_stress = np.zeros(6)
+        converged = True
         # ---------------------------------------------------
-        return relaxed_positions, final_energy, final_forces, final_stress
+        return relaxed_positions, final_energy, final_forces, final_stress, converged
 
 
     # ---------------------------------------------------------------------------
@@ -92,7 +130,7 @@ optimisation to a hypothetical external library ``myengine``.
 
         def relax(self, structure: Atoms) -> Atoms:
             # 1. Run the external relaxation
-            relaxed_pos, energy, forces, stress = myengine_run_relaxation(
+            relaxed_pos, energy, forces, stress, converged = myengine_run_relaxation(
                 positions=structure.get_positions(),
                 cell=structure.get_cell(),
                 numbers=structure.get_atomic_numbers(),
@@ -115,6 +153,10 @@ optimisation to a hypothetical external library ``myengine``.
             # 4. Update provenance (UUID / lineage) — do not skip this step
             update_uuid(relaxed)
 
+            # 5. Report a relaxation that ran out of steps, with its final structure
+            if not converged:
+                raise NotConvergedError(relaxed)
+
             return relaxed
 
 
@@ -130,21 +172,15 @@ Once defined, ``MyEngineRelax`` is a drop-in replacement anywhere
 
     settings = MyEngineRelax(max_steps=200, force_tolerance=5e-4)
 
-    relaxed_structures = list(
-        assyst_relax(
-            structures=my_structures,
-            settings=settings,
-            calculator=None,   # calculator is unused by MyEngineRelax.relax
-        )
-    )
+    relaxed_structures = list(assyst_relax(structures=my_structures, settings=settings))
 
 .. note::
 
-    The top-level :func:`assyst.relaxations.relax` function attaches an ASE
-    calculator to each structure before calling ``settings.relax``.  If your
-    custom ``relax`` method does not need an ASE calculator you can pass
-    ``calculator=None`` *and* iterate over the structures directly, bypassing
-    the helper function altogether:
+    The top-level :func:`assyst.relaxations.relax` function never touches
+    calculators itself (see above), so a custom ``relax`` method that ignores
+    calculators altogether needs nothing special passed to it, as above.  You
+    can also iterate over the structures directly, bypassing the helper
+    function altogether:
 
     .. code-block:: python
 

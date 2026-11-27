@@ -47,6 +47,9 @@ When using pip, you can install ACE with the ``ace`` optional dependency
 
    pip install assyst[ace]
 
-``python-ace`` ships wheels up to CPython 3.13, so on newer pythons install the ``python-ace`` conda-forge package
-instead or follow the
-`instructions <https://pacemaker.readthedocs.io/en/latest/pacemaker/install/>`_.
+``python-ace`` ships wheels up to CPython 3.13; on newer pythons install the conda-forge package instead or follow
+the `instructions <https://pacemaker.readthedocs.io/en/latest/pacemaker/install/>`_.
+
+.. code-block:: bash
+
+   conda install -c conda-forge python-ace 'setuptools<81' 'numpy<2.4'

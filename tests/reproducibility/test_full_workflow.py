@@ -30,11 +30,11 @@ def run_workflow(rng):
     # Morse Potential for Cu (roughly)
     reference = MorsePotential(epsilon=.3, r0=2.55265548*1.10619396, rho0=4)
 
-    volset = VolumeRelax(max_steps=5, force_tolerance=1e-2) # reduced steps for speed
-    allset = FullRelax(max_steps=5, force_tolerance=1e-2)   # reduced steps for speed
+    volset = VolumeRelax(max_steps=5, force_tolerance=1e-2, calculator=reference) # reduced steps for speed
+    allset = FullRelax(max_steps=5, force_tolerance=1e-2, calculator=reference)   # reduced steps for speed
 
-    volmin = list(relax(spg, volset, reference))
-    allmin = list(relax(volmin, allset, reference))
+    volmin = list(relax(spg, volset))
+    allmin = list(relax(volmin, allset))
 
     # 3. Random Perturbations
     # Setup perturbations with the seed
@@ -43,7 +43,7 @@ def run_workflow(rng):
     rattle_p = Rattle(.25, rng=rng) + Stretch(hydro=.05, shear=0.005, rng=rng)
     hydro = Stretch(hydro=.80, shear=.05, rng=rng)
     shear = Stretch(hydro=.05, shear=.20, rng=rng)
-    stretch_p = RandomChoice(hydro, shear, .7, rng=rng)
+    stretch_p = RandomChoice(hydro, shear, .3, rng=rng)
 
     mods = [rattle_p, stretch_p] # apply each once
 
