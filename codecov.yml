@@ -1,2 +1,5 @@
 ignore:
   - "tests/*"
+  # CI installs no tensorpotential, so the GRACE end-to-end test is skipped there and every line of it would
+  # count as uncovered; it runs wherever tensorpotential is available.
+  - "tests/leverage/test_grace.py"

@@ -48,7 +48,7 @@ jobs:
     - name: Install dependencies
       if: needs.changes.outputs.run == 'true'
       run: |
-        pip install -e .[coverage,plotneighborlist]
+        pip install -e .[coverage,plotneighborlist,ace]
     - name: Run tests and generate report
       if: needs.changes.outputs.run == 'true'
       run: |

@@ -3,7 +3,7 @@ requires = ["setuptools>=61.0", "setuptools-scm>=8"]
 build-backend = "setuptools.build_meta"
 
 [tool.setuptools]
-packages = ["assyst"]
+packages = ["assyst", "assyst.subset", "assyst.subset.leverage"]
 
 [tool.setuptools_scm]
 version_file = "assyst/_version.py"
@@ -45,6 +45,7 @@ test = ["pytest>=7.4", "hypothesis>=6.71"]
 doc = ["sphinx", "furo", "myst-nb"]
 coverage = ["pytest>=7.4", "hypothesis>=6.71", "pytest-cov"]
 grace = ["tensorpotential>=0.5.1,<0.6.3"]
+ace = ["python-ace>=0.4,<0.5"]
 plotneighborlist = ["matscipy>=1,<2"]
 notebooks = ["tensorpotential>=0.5.1,<0.6.3", "pandas>=2.2,<4",]
 

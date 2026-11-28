@@ -8,6 +8,7 @@ assyst
    relaxations
    perturbations
    filters
+   subset
    calculators
    plot
    utils
