@@ -23,6 +23,11 @@ def sample_without_replacement(
     of the whole weight vector (Efraimidis and Spirakis, `Inf. Process. Lett. 97, 181
     <https://doi.org/10.1016/j.ipl.2005.11.003>`__).
 
+    Draws with the same generator state nest: the `number` drawn first are a prefix of a larger draw, because the
+    race times do not depend on how many indices are taken from it.  That is the incremental protocol of the paper's
+    experiments -- start at 10% of the pool and add 10% of the remainder each round -- which is therefore the same
+    subset as one draw of the final fraction.
+
     Args:
         weights (:class:`numpy.ndarray`): non-negative selection weights
         number (:class:`int`): how many indices to draw
@@ -75,6 +80,10 @@ def select(
     >>> pool = [...]                                                      # doctest: +SKIP
     >>> featurizer = AceFeaturizer(("Al", "Cu"))                          # doctest: +SKIP
     >>> subset = [pool[i] for i in select(pool, fraction=0.3, featurizer=featurizer, rng=42)]   # doctest: +SKIP
+
+    A larger draw at the same seed extends the smaller one, so acquiring data in rounds -- the protocol of the
+    paper's experiments -- selects the same structures as asking for the final fraction once, see
+    :func:`.sample_without_replacement`.
 
     Pass ``return_scores=True`` to get the scores the draw used along with it, which is what :func:`.trace` wants:
     it saves featurizing and decomposing the pool a second time, and cannot disagree with the selection about the

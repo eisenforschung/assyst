@@ -162,3 +162,18 @@ def test_select_returns_the_scores_it_drew_from(pool, featurizer):
     np.testing.assert_array_equal(selected, select(pool, number=5, featurizer=featurizer, rng=0))
     np.testing.assert_allclose(scores, configuration_leverage(pool, featurizer))
     assert (scores[selected] > 0).all(), "A drawn structure must carry a positive score!"
+
+
+def test_draws_nest_across_fractions(pool, featurizer):
+    """Acquiring in rounds must select what asking for the final fraction once would, as the paper's runs do."""
+    scores = configuration_leverage(pool, featurizer)
+    rounds = [sample_without_replacement(scores, number, rng=3) for number in (4, 8, 12)]
+    for smaller, larger in zip(rounds, rounds[1:]):
+        np.testing.assert_array_equal(
+            larger[: len(smaller)], smaller,
+            err_msg="A larger draw at the same seed must extend the smaller one, not re-shuffle it!",
+        )
+    np.testing.assert_array_equal(
+        select(pool, number=12, featurizer=featurizer, rng=3), rounds[-1],
+        err_msg="select must draw what sample_without_replacement draws from the same scores!",
+    )
