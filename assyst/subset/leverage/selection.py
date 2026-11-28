@@ -72,14 +72,15 @@ def select(
     ``force_weight=0.1`` (together with the default ``energy_weight=1.0``) adds force rows to the design matrix and
     corresponds to the *block-CUR* mode.
 
-    >>> pool = [...]                               # doctest: +SKIP
-    >>> subset = [pool[i] for i in select(pool, fraction=0.3, rng=42)]    # doctest: +SKIP
+    >>> pool = [...]                                                      # doctest: +SKIP
+    >>> featurizer = AceFeaturizer(("Al", "Cu"))                          # doctest: +SKIP
+    >>> subset = [pool[i] for i in select(pool, fraction=0.3, featurizer=featurizer, rng=42)]   # doctest: +SKIP
 
     Pass ``return_scores=True`` to get the scores the draw used along with it, which is what :func:`.trace` wants:
     it saves featurizing and decomposing the pool a second time, and cannot disagree with the selection about the
     weights or the regularization it was made with.
 
-    >>> selected, scores = select(pool, fraction=0.3, rng=42, return_scores=True)   # doctest: +SKIP
+    >>> selected, scores = select(pool, fraction=0.3, featurizer=featurizer, rng=42, return_scores=True)  # doctest: +SKIP
     >>> report = trace(pool, selected, scores=scores)                              # doctest: +SKIP
 
     Args:
