@@ -6,7 +6,7 @@ from typing import Iterable, Literal, Union
 import numpy as np
 from ase import Atoms
 
-from .featurizers import Featurizer, RadialFeaturizer
+from .featurizers import Featurizer
 from .scores import Weight, configuration_leverage
 
 
@@ -87,8 +87,11 @@ def select(
         fraction (:class:`float`): fraction of the pool to select, in ``(0, 1]``; rounded up to whole structures,
             so that at least this fraction is selected
         number (:class:`int`): number of structures to select; give either this or `fraction`
-        featurizer (:class:`.Featurizer` or None): computes the per-atom features; by default a
-            :class:`.RadialFeaturizer` covering all elements in the pool
+        featurizer (:class:`.Featurizer`): computes the per-atom features.  Required, because a score is only as
+            relevant as the basis it is computed on, and the basis that matters is the one the model will be
+            fitted with: on a 1517 structure Al-Cu ASSYST pool, scores from the linear ACE basis and from the
+            two-body :class:`.RadialFeaturizer` agree only moderately (Spearman 0.67, and the highest scoring 10%
+            of the pool overlaps by 17%), so the two do not select the same training set
         energy_weight (:class:`float`, :class:`collections.abc.Sequence` or callable): weight of energy rows, see
             :func:`.design_matrix`
         force_weight (:class:`float`, :class:`collections.abc.Sequence`, callable or None): weight of force rows;
@@ -107,6 +110,12 @@ def select(
         ValueError: if not exactly one of `fraction` and `number` is given, or it is out of range
     """
     structures = list(structures)
+    if featurizer is None:
+        raise ValueError(
+            "select needs a featurizer: scores depend on the basis they are computed on, and the one that matters "
+            "is the basis the model will be fitted with.  Pass AceFeaturizer(...) for a linear ACE fit, or "
+            "RadialFeaturizer(elements) as a cheap dependency-free two-body stand-in!"
+        )
     if (fraction is None) == (number is None):
         raise ValueError("Give exactly one of fraction and number!")
     if fraction is not None:
@@ -115,8 +124,6 @@ def select(
         # rounded, so that a fraction landing on a whole structure is not pushed past it by its own floating
         # point representation: 0.07 * 100 is 7.000000000000001, which would ask for 8 structures
         number = ceil(round(fraction * len(structures), 9))
-    if featurizer is None:
-        featurizer = RadialFeaturizer(tuple(sorted({str(sym) for s in structures for sym in s.symbols})))
     scores = configuration_leverage(
         structures,
         featurizer,

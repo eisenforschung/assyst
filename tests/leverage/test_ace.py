@@ -7,7 +7,7 @@ try:
 except ImportError:
     pyace = None
 
-from assyst.subset.leverage import AceFeaturizer, design_matrix, select
+from assyst.subset.leverage import AceFeaturizer, configuration_leverage, design_matrix, select
 
 requires_pyace = pytest.mark.skipif(pyace is None, reason="pyace not installed")
 
@@ -186,12 +186,17 @@ def test_ace_picklable(ace, aluminium):
 
 @requires_pyace
 def test_ace_drives_selection(ace, aluminium):
+    """Block-CUR rows and scores on the ACE basis: the structure unlike the rest must carry the most leverage."""
     pool = [aluminium, aluminium.repeat((1, 2, 1)), bulk("Al", cubic=True)]
     matrix, owners = design_matrix(pool, ace, force_weight=0.1)
     assert matrix.shape[1] == ace.n_features
-    assert len(owners) == len(pool) + 3 * sum(len(s) for s in pool)
-    selected = select(pool, number=2, featurizer=ace, rng=0)
-    assert len(set(selected.tolist())) == 2
+    assert len(owners) == len(pool) + 3 * sum(len(s) for s in pool), "One energy row and 3N force rows each!"
+
+    homogeneous = [bulk("Al", "fcc", a=a, cubic=True) for a in (4.03, 4.05, 4.07)]
+    outlier = bulk("Al", "bcc", a=3.3, cubic=True)
+    scores = configuration_leverage(homogeneous + [outlier], ace)
+    assert scores.argmax() == len(homogeneous), "The outlier must score above a pool of near-identical cells!"
+    assert set(select(homogeneous + [outlier], number=4, featurizer=ace, rng=0).tolist()) == {0, 1, 2, 3}
 
 
 @requires_pyace

@@ -110,3 +110,14 @@ def test_radial_smoothness_prior():
     np.testing.assert_array_equal(prior[:block], [1, 2, 3, 2, 3], err_msg="One-body channel first, then 1 + n!")
     np.testing.assert_array_equal(prior[:block], prior[block:], err_msg="Species blocks must repeat!")
     np.testing.assert_allclose(featurizer.smoothness_prior(power=2), prior**2)
+
+
+def test_radial_featurizer_is_picklable(copper):
+    """Featurizers travel to worker processes, so they must survive a round trip unchanged."""
+    import pickle
+
+    featurizer = RadialFeaturizer(("Cu",), n_radial=5, cutoff=4.5)
+    restored = pickle.loads(pickle.dumps(featurizer))
+    assert restored == featurizer
+    np.testing.assert_allclose(restored(copper), featurizer(copper))
+    np.testing.assert_allclose(restored.smoothness_prior(), featurizer.smoothness_prior())

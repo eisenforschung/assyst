@@ -8,7 +8,6 @@ from assyst.subset.leverage import (
     configuration_leverage,
     design_matrix,
     leverage_scores,
-    select,
 )
 
 # --- leverage_scores ---
@@ -153,7 +152,6 @@ def test_custom_featurizer(copper):
     matrix, owners = design_matrix(structures, CountFeaturizer())
     np.testing.assert_array_equal(matrix, [[len(copper)], [2 * len(copper)]])
     np.testing.assert_array_equal(owners, [0, 1])
-    assert len(select(structures, number=1, featurizer=CountFeaturizer(), rng=0)) == 1
 
 
 def test_featurizer_without_gradient_rejects_force_rows(copper):
@@ -194,12 +192,31 @@ def test_design_matrix_fits_pair_potential(rng):
 
 # --- configuration_leverage ---
 
-def test_configuration_leverage_shape_and_sign(copper):
+def test_configuration_leverage_sums_to_the_effective_degrees_of_freedom(copper):
+    """Eq. 21 only regroups the rows of Eq. 19, so the structure scores must still add up to their total."""
     featurizer = RadialFeaturizer(("Cu",), n_radial=3)
     structures = [copper, copper.repeat((1, 2, 1)), copper.repeat((1, 1, 2))]
-    scores = configuration_leverage(structures, featurizer)
+    regularization = 1e-4
+    matrix, _ = design_matrix(structures, featurizer)
+    singular = np.linalg.svd(matrix / featurizer.smoothness_prior(), compute_uv=False)
+
+    scores = configuration_leverage(structures, featurizer, regularization=regularization)
     assert scores.shape == (3,)
     assert (scores > 0).all(), "Energy rows always carry the constant channel, so scores must be positive!"
+    assert abs(scores.sum() - (singular**2 / (singular**2 + regularization)).sum()) < 1e-9, \
+        "Summed structure scores must equal the effective degrees of freedom of the design matrix!"
+
+
+def test_configuration_leverage_does_not_depend_on_the_pool_order(pool, rng):
+    """A structure's score is a property of it and the pool, not of where in the pool it sits."""
+    featurizer = RadialFeaturizer(("Al", "Cu"), n_radial=4)
+    permutation = rng.permutation(len(pool))
+    np.testing.assert_allclose(
+        configuration_leverage([pool[i] for i in permutation], featurizer),
+        configuration_leverage(pool, featurizer)[permutation],
+        atol=1e-12,
+        err_msg="Scores must permute with the pool, not change with it!",
+    )
 
 
 def test_configuration_leverage_outlier(rng):

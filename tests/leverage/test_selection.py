@@ -10,6 +10,12 @@ from assyst.subset.leverage import (
     select,
 )
 
+
+@pytest.fixture
+def featurizer():
+    return RadialFeaturizer(("Al", "Cu"), n_radial=4)
+
+
 # --- sample_without_replacement ---
 
 def test_sample_reproducible():
@@ -56,39 +62,43 @@ def test_sample_input_validation():
 
 # --- select ---
 
-def test_select_fraction(pool):
-    indices = select(pool, fraction=0.3, rng=0)
+def test_select_fraction(pool, featurizer):
+    indices = select(pool, fraction=0.3, featurizer=featurizer, rng=0)
     assert len(indices) == 6, "fraction must be rounded up to full structures!"
     assert len(set(indices)) == len(indices), "Selection must be without replacement!"
     assert all(0 <= i < len(pool) for i in indices)
     np.testing.assert_array_equal(
-        indices, select(pool, fraction=0.3, rng=0), err_msg="Selection must be reproducible!"
+        indices, select(pool, fraction=0.3, featurizer=featurizer, rng=0), err_msg="Selection must be reproducible!"
     )
 
 
-def test_select_number(pool):
-    assert len(select(pool, number=5, rng=0)) == 5
-    assert sorted(select(pool, number=len(pool), rng=0)) == list(range(len(pool)))
+def test_select_number(pool, featurizer):
+    assert len(select(pool, number=5, featurizer=featurizer, rng=0)) == 5
+    assert sorted(select(pool, number=len(pool), featurizer=featurizer, rng=0)) == list(range(len(pool)))
 
 
-def test_select_block_mode(pool):
-    featurizer = RadialFeaturizer(("Al", "Cu"), n_radial=4)
+def test_select_block_mode(pool, featurizer):
+    """Block-CUR adds the force rows of Eq. 21, which must reweight the pool rather than only enlarge the matrix."""
     energy_scores = configuration_leverage(pool, featurizer)
     block_scores = configuration_leverage(pool, featurizer, force_weight=0.1)
     assert not np.allclose(energy_scores, block_scores), "Force rows must change the scores!"
-    indices = select(pool, fraction=0.25, force_weight=0.1, rng=1)
-    assert len(indices) == 5
+    energy_order = np.argsort(energy_scores)[::-1]
+    block_order = np.argsort(block_scores)[::-1]
+    assert not np.array_equal(energy_order, block_order), "Force rows must change the ranking, not just the values!"
+    assert block_scores.sum() > energy_scores.sum(), "Every force row adds leverage of its own!"
 
 
-def test_select_input_validation(pool):
+def test_select_input_validation(pool, featurizer):
+    with pytest.raises(ValueError, match="featurizer"):
+        select(pool, fraction=0.5)
     with pytest.raises(ValueError):
-        select(pool)
+        select(pool, featurizer=featurizer)
     with pytest.raises(ValueError):
-        select(pool, fraction=0.5, number=3)
+        select(pool, fraction=0.5, number=3, featurizer=featurizer)
     with pytest.raises(ValueError):
-        select(pool, fraction=0.0)
+        select(pool, fraction=0.0, featurizer=featurizer)
     with pytest.raises(ValueError):
-        select(pool, fraction=1.5)
+        select(pool, fraction=1.5, featurizer=featurizer)
 
 
 class ConstantFeaturizer(Featurizer):
@@ -146,9 +156,8 @@ def test_sample_matches_successive_draws():
     )
 
 
-def test_select_returns_the_scores_it_drew_from(pool):
+def test_select_returns_the_scores_it_drew_from(pool, featurizer):
     """The scores are what trace wants, so a selection can hand them over instead of being recomputed."""
-    featurizer = RadialFeaturizer(("Al", "Cu"), n_radial=4)
     selected, scores = select(pool, number=5, featurizer=featurizer, rng=0, return_scores=True)
     np.testing.assert_array_equal(selected, select(pool, number=5, featurizer=featurizer, rng=0))
     np.testing.assert_allclose(scores, configuration_leverage(pool, featurizer))
