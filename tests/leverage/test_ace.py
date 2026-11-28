@@ -7,7 +7,13 @@ try:
 except ImportError:
     pyace = None
 
-from assyst.subset.leverage import AceFeaturizer, configuration_leverage, design_matrix, select
+from assyst.subset.leverage import (
+    PACEMAKER_FUNCTIONS,
+    AceFeaturizer,
+    configuration_leverage,
+    design_matrix,
+    select,
+)
 
 requires_pyace = pytest.mark.skipif(pyace is None, reason="pyace not installed")
 
@@ -323,3 +329,34 @@ def test_ace_sorts_its_elements(tmp_path):
     _ace_engine(written)[0].save(str(path))
     assert AceFeaturizer(("Cu", "Al"), potential=str(path)).n_features == written.n_features, \
         "A potential must be accepted whatever order its elements are written in!"
+
+
+@requires_pyace
+def test_pacemaker_functions_match_the_installed_template():
+    """The table is a copy of pacemaker's own ``input.yaml`` template, so it must still equal what pyace ships.
+
+    Read from the installed package rather than trusted, so that a change upstream shows up here instead of
+    silently making the documented default wrong.
+    """
+    import re
+    from importlib.resources import files
+
+    template = files("pyace") / "data" / "input_template.yaml"
+    if not template.is_file():
+        pytest.skip("pyace does not ship its input template any more")
+
+    # one line per bond block, and nothing else in the template pairs the two keys
+    blocks = re.findall(
+        r"(\w+):\s*\{\s*nradmax_by_orders:\s*\[([\d,\s]+)\],\s*lmax_by_orders:\s*\[([\d,\s]+)\]",
+        template.read_text(),
+    )
+    shipped = {
+        name: {
+            "nradmax_by_orders": tuple(int(n) for n in nradmax.split(",")),
+            "lmax_by_orders": tuple(int(l) for l in lmax.split(",")),
+        }
+        for name, nradmax, lmax in blocks
+    }
+    assert shipped, "Could not read the template's functions section!"
+    assert {name: PACEMAKER_FUNCTIONS[name] for name in shipped} == shipped, \
+        f"PACEMAKER_FUNCTIONS no longer matches the template pyace ships: {shipped}"

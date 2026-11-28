@@ -31,7 +31,11 @@ PACEMAKER_FUNCTIONS = {
     "TERNARY": {"nradmax_by_orders": (15, 3, 3, 2, 1), "lmax_by_orders": (0, 2, 2, 1, 1)},
     "ALL": {"nradmax_by_orders": (15, 3, 2, 1, 1), "lmax_by_orders": (0, 2, 2, 1, 1)},
 }
-"""Basis shape per bond block that ``pacemaker -t`` writes into its ``input.yaml`` template."""
+"""Basis shape per bond block that ``pacemaker -t`` writes into its ``input.yaml`` template.
+
+A copy of the template pyace ships (verified against python-ace 0.4.0).  The tests read the installed template and
+compare, so that a change upstream fails loudly instead of leaving this default silently misdescribed.
+"""
 
 BASIS_FIELDS = ("n_radial", "l_max", "cutoff", "radial_base", "radial_parameters", "n_functions_per_element")
 """Fields of :class:`.AceFeaturizer` that specify a basis; a potential file replaces all of them."""
