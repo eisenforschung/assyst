@@ -109,3 +109,47 @@ def test_select_fraction_rounding(size, fraction, expected):
     """
     pool = [bulk("Cu")] * size
     assert len(select(pool, fraction=fraction, featurizer=ConstantFeaturizer(), rng=0)) == expected
+
+
+def reference_sample(weights, number, rng):
+    """Successive draws with renormalized probabilities, i.e. Eq. 22 and 23 read literally."""
+    weights = np.asarray(weights, dtype=float).copy()
+    drawn = []
+    for _ in range(number):
+        drawn.append(rng.choice(len(weights), p=weights / weights.sum()))
+        weights[drawn[-1]] = 0.0
+    return drawn
+
+
+def test_sample_matches_successive_draws():
+    """The exponential race must draw from the same distribution as renormalizing after every draw."""
+    weights = np.array([5.0, 3.0, 2.0, 1.0, 1.0])
+    runs = 4000
+    race = np.zeros((len(weights), 2))
+    reference = np.zeros((len(weights), 2))
+    rng = np.random.default_rng(7)
+    for seed in range(runs):
+        drawn = sample_without_replacement(weights, 2, rng=seed)
+        race[drawn[0], 0] += 1
+        race[drawn, 1] += 1
+        drawn = reference_sample(weights, 2, rng)
+        reference[drawn[0], 0] += 1
+        reference[drawn, 1] += 1
+
+    np.testing.assert_allclose(
+        race[:, 0] / runs, weights / weights.sum(), atol=0.02,
+        err_msg="The first draw must follow the weights, as Eq. 22 prescribes!",
+    )
+    np.testing.assert_allclose(
+        race / runs, reference / runs, atol=0.03,
+        err_msg="First-draw and inclusion frequencies must match successive renormalized draws!",
+    )
+
+
+def test_select_returns_the_scores_it_drew_from(pool):
+    """The scores are what trace wants, so a selection can hand them over instead of being recomputed."""
+    featurizer = RadialFeaturizer(("Al", "Cu"), n_radial=4)
+    selected, scores = select(pool, number=5, featurizer=featurizer, rng=0, return_scores=True)
+    np.testing.assert_array_equal(selected, select(pool, number=5, featurizer=featurizer, rng=0))
+    np.testing.assert_allclose(scores, configuration_leverage(pool, featurizer))
+    assert (scores[selected] > 0).all(), "A drawn structure must carry a positive score!"

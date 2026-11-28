@@ -100,3 +100,18 @@ def test_summarize_counts_match_steps(tagged_pool):
     assert summary.loc[RELAXED, "selected"] == 3
     assert summary.loc[rattled, "selected"] == 0
     assert summary.loc[rattled, "discarded"] == len(tagged_pool) - 10
+
+
+def test_trace_needs_scores_or_a_featurizer(tagged_pool):
+    """Without scores there is nothing to tabulate, and the error must say where to get them."""
+    with pytest.raises(ValueError, match="return_scores"):
+        trace(tagged_pool, [0, 1])
+
+
+def test_trace_takes_the_scores_of_a_selection(tagged_pool):
+    featurizer = RadialFeaturizer(("Al", "Cu"), n_radial=4)
+    selected, scores = select(tagged_pool, number=6, featurizer=featurizer, rng=0, return_scores=True)
+    handed_over = trace(tagged_pool, selected, scores=scores)
+    recomputed = trace(tagged_pool, selected, featurizer=featurizer)
+    np.testing.assert_allclose(handed_over["score"], recomputed["score"])
+    np.testing.assert_array_equal(handed_over["selected"], recomputed["selected"])

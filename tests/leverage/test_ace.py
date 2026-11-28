@@ -244,3 +244,77 @@ def test_ace_prior_layout_matches_the_rank1_block(ace):
         )
     assert not np.allclose(central[-1][rank1:], 4 * central[0][rank1:]), \
         "The columns after the rank-1 block must not be linear in the neighbour count!"
+
+
+@requires_pyace
+def test_ace_from_potential_picks_up_a_refit(tmp_path):
+    """pacemaker rewrites ``output_potential.yaml`` on every fit, so its path alone does not name a basis."""
+    from assyst.subset.leverage.ace import _ace_engine
+
+    path = tmp_path / "output_potential.yaml"
+    _ace_engine(AceFeaturizer(("Al",), n_radial=(4, 2), l_max=(0, 2), cutoff=6.0))[0].save(str(path))
+    before = AceFeaturizer.from_potential(path).n_features
+
+    refitted = AceFeaturizer(("Al",), n_radial=(6, 3, 2), l_max=(0, 2, 2), cutoff=6.0)
+    _ace_engine(refitted)[0].save(str(path))
+    after = AceFeaturizer.from_potential(path).n_features
+
+    assert before != after, "A refit under the same name must not be served from the cache!"
+    assert after == refitted.n_features, "The featurizer must hold the basis the file holds now!"
+
+
+@requires_pyace
+def test_ace_refuses_basis_settings_beside_a_potential(tmp_path):
+    """A potential file is the basis, so fields that would contradict it must not be silently ignored."""
+    from assyst.subset.leverage.ace import _ace_engine
+
+    path = tmp_path / "output_potential.yaml"
+    _ace_engine(AceFeaturizer(("Al",), n_radial=(4, 2), l_max=(0, 2), cutoff=6.0))[0].save(str(path))
+
+    for settings in ({"cutoff": 3.0}, {"n_radial": (1,), "l_max": (0,)}, {"n_functions_per_element": 5}):
+        with pytest.raises(ValueError, match="must not be given"):
+            AceFeaturizer.from_potential(path, **settings)
+        with pytest.raises(ValueError, match="must not be given"):
+            AceFeaturizer(("Al",), potential=str(path), **settings)
+
+
+@requires_pyace
+def test_ace_from_potential_rejects_a_ctilde_file(tmp_path):
+    """The C-tilde basis written for LAMMPS cannot give B-basis projections, and the error must say which it is."""
+    from assyst.subset.leverage.ace import _ace_engine
+
+    basis = _ace_engine(AceFeaturizer(("Al",), n_radial=(4, 2), l_max=(0, 2), cutoff=6.0))[0]
+    path = tmp_path / "potential.yace"
+    basis.to_ACECTildeBasisSet().save(str(path))
+    with pytest.raises(ValueError, match="C-tilde"):
+        AceFeaturizer.from_potential(path)
+
+
+@requires_pyace
+def test_ace_potential_errors_carry_their_cause(tmp_path):
+    """A broken file is not a C-tilde file; both ways of pointing at one must report what actually failed."""
+    path = tmp_path / "broken.yaml"
+    path.write_text("elements: [Al\n  bad")
+    for build in (
+        lambda: AceFeaturizer.from_potential(path),
+        lambda: AceFeaturizer(("Al",), potential=str(path)).n_features,
+    ):
+        with pytest.raises(ValueError, match="yaml"):
+            build()
+
+
+@requires_pyace
+def test_ace_sorts_its_elements(tmp_path):
+    """pyace lays the species blocks out in sorted order, so the featurizer must not claim another one."""
+    from assyst.subset.leverage.ace import _ace_engine
+
+    written, reversed_order = (AceFeaturizer(e, n_radial=(4, 2), l_max=(0, 2)) for e in (("Al", "Cu"), ("Cu", "Al")))
+    assert written.elements == reversed_order.elements == ("Al", "Cu")
+    assert written == reversed_order, "Only the order of the elements differs, so these must be one featurizer!"
+    structure = bulk("AlCu", "rocksalt", a=5.0, cubic=True)
+    np.testing.assert_allclose(written(structure), reversed_order(structure))
+
+    path = tmp_path / "output_potential.yaml"
+    _ace_engine(written)[0].save(str(path))
+    assert AceFeaturizer(("Cu", "Al"), potential=str(path)).n_features == written.n_features, \
+        "A potential must be accepted whatever order its elements are written in!"

@@ -17,9 +17,11 @@ def sample_without_replacement(
 ) -> np.ndarray:
     """Draw indices without replacement with probability proportional to `weights`.
 
-    Successively draws one index at a time with probabilities renormalized over the remaining ones, which is the
-    sampling without replacement with probabilities :math:`p_R = L_R / \\sum_{R'} L_{R'}` of Eq. 22 and 23 of the
-    paper.
+    This is the sampling without replacement with probabilities :math:`p_R = L_R / \\sum_{R'} L_{R'}` of Eq. 22 and
+    23 of the paper: drawing one index at a time with the probabilities renormalized over the remaining ones.  It is
+    computed as an exponential race, which gives that distribution in one pass instead of `number` renormalizations
+    of the whole weight vector (Efraimidis and Spirakis, `Inf. Process. Lett. 97, 181
+    <https://doi.org/10.1016/j.ipl.2005.11.003>`__).
 
     Args:
         weights (:class:`numpy.ndarray`): non-negative selection weights
@@ -43,11 +45,12 @@ def sample_without_replacement(
     if number > positive:
         raise ValueError(f"Cannot draw {number} indices, only {positive} weights are positive!")
     rng = np.random.default_rng(rng)
-    drawn = np.empty(number, dtype=int)
-    for k in range(number):
-        drawn[k] = rng.choice(len(weights), p=weights / weights.sum())
-        weights[drawn[k]] = 0.0
-    return drawn
+    # the race: index i finishes at an exponential time of rate w_i, and the order in which the indices finish is
+    # the order in which successive draws with renormalized probabilities would pick them.  Indices of zero weight
+    # never finish, so they are left out rather than given an infinite time.
+    candidates = np.flatnonzero(weights)
+    times = rng.exponential(size=len(candidates)) / weights[candidates]
+    return candidates[np.argsort(times, kind="stable")[:number]]
 
 
 def select(
@@ -60,7 +63,8 @@ def select(
     regularization: float = 1e-8,
     tikhonov: np.ndarray | Literal["smoothness"] | None = "smoothness",
     rng: Union[int, np.random.Generator, None] = None,
-) -> np.ndarray:
+    return_scores: bool = False,
+) -> np.ndarray | tuple[np.ndarray, np.ndarray]:
     """Select a leverage-guided subset of a structure pool.
 
     Computes per-structure leverage scores and samples structures without replacement with probability proportional
@@ -70,6 +74,13 @@ def select(
 
     >>> pool = [...]                               # doctest: +SKIP
     >>> subset = [pool[i] for i in select(pool, fraction=0.3, rng=42)]    # doctest: +SKIP
+
+    Pass ``return_scores=True`` to get the scores the draw used along with it, which is what :func:`.trace` wants:
+    it saves featurizing and decomposing the pool a second time, and cannot disagree with the selection about the
+    weights or the regularization it was made with.
+
+    >>> selected, scores = select(pool, fraction=0.3, rng=42, return_scores=True)   # doctest: +SKIP
+    >>> report = trace(pool, selected, scores=scores)                              # doctest: +SKIP
 
     Args:
         structures (:class:`collections.abc.Iterable` of :class:`ase.Atoms`): candidate pool
@@ -86,9 +97,11 @@ def select(
         tikhonov (:class:`numpy.ndarray`, ``"smoothness"`` or None): diagonal regularization operator, see
             :func:`.configuration_leverage`
         rng (:class:`int`, :class:`numpy.random.Generator`): seed or random number generator
+        return_scores (:class:`bool`): also return the per-structure scores the selection was drawn from
 
     Returns:
-        :class:`numpy.ndarray`: indices of the selected structures into the pool, in draw order
+        :class:`numpy.ndarray`: indices of the selected structures into the pool, in draw order, or that array and
+        the ``(len(structures),)`` scores it was drawn from if `return_scores` is given
 
     Raises:
         ValueError: if not exactly one of `fraction` and `number` is given, or it is out of range
@@ -112,7 +125,8 @@ def select(
         regularization=regularization,
         tikhonov=tikhonov,
     )
-    return sample_without_replacement(scores, number, rng=rng)
+    drawn = sample_without_replacement(scores, number, rng=rng)
+    return (drawn, scores) if return_scores else drawn
 
 
 __all__ = [

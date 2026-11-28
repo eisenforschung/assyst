@@ -5,7 +5,7 @@ it.
 """
 
 import os
-from dataclasses import dataclass
+from dataclasses import dataclass, fields
 from functools import lru_cache
 from typing import Union
 
@@ -33,17 +33,30 @@ PACEMAKER_FUNCTIONS = {
 }
 """Basis shape per bond block that ``pacemaker -t`` writes into its ``input.yaml`` template."""
 
+BASIS_FIELDS = ("n_radial", "l_max", "cutoff", "radial_base", "radial_parameters", "n_functions_per_element")
+"""Fields of :class:`.AceFeaturizer` that specify a basis; a potential file replaces all of them."""
+
 
 @ace_alarm
 def _load_basis(potential: str):
-    """Read a B-basis from a potential file, with a hint when it is a C-tilde file instead."""
+    """Read a B-basis from a potential file, passing on what went wrong and what the file might be instead."""
     try:
         return pyace.ACEBBasisSet(potential)
     except Exception as e:
         raise ValueError(
-            f"Could not read a B-basis from {potential}; pacemaker writes one as 'output_potential.yaml', "
-            "while '.yace' files hold the C-tilde basis, which cannot give B-basis projections."
+            f"Could not read a B-basis from {potential}: {e}. pacemaker writes a B-basis as "
+            "'output_potential.yaml'; a '.yace' file holds the C-tilde basis instead, which cannot give B-basis "
+            "projections."
         ) from e
+
+
+def _potential_fingerprint(potential: str) -> tuple[int, int]:
+    """Size and modification time of a potential file, to tell a rewritten file from the one that was read.
+
+    pacemaker overwrites ``output_potential.yaml`` on every fit, so the path alone does not identify a basis.
+    """
+    info = os.stat(potential)
+    return info.st_size, info.st_mtime_ns
 
 
 def _functions_block(featurizer: "AceFeaturizer") -> dict:
@@ -59,14 +72,21 @@ def _functions_block(featurizer: "AceFeaturizer") -> dict:
     return functions
 
 
-@lru_cache(maxsize=4)
 def _ace_engine(featurizer: "AceFeaturizer"):
     """Build the (expensive, unpicklable) pyace objects for a featurizer and keep them cached.
 
-    Held outside :class:`.AceFeaturizer` so that it stays a plain, picklable dataclass.
+    Held outside :class:`.AceFeaturizer` so that it stays a plain, picklable dataclass.  A featurizer that reads a
+    potential file is cached together with the fingerprint of that file, so that a refit under the same name is
+    picked up rather than served from the cache.
     """
+    fingerprint = None if featurizer.potential is None else _potential_fingerprint(featurizer.potential)
+    return _cached_ace_engine(featurizer, fingerprint)
+
+
+@lru_cache(maxsize=4)
+def _cached_ace_engine(featurizer: "AceFeaturizer", fingerprint: tuple[int, int] | None):
     if featurizer.potential is not None:
-        basis = pyace.ACEBBasisSet(featurizer.potential)
+        basis = _load_basis(featurizer.potential)
         stored = tuple(basis.elements_name)
         if stored != tuple(featurizer.elements):
             raise ValueError(
@@ -163,7 +183,8 @@ class AceFeaturizer(Featurizer):
         Args:
             potential (str): path to a B-basis potential file, i.e. pacemaker's ``output_potential.yaml``; the
                 ``.yace`` C-tilde files written for LAMMPS cannot provide B-basis projections
-            **kwargs: passed to the constructor; basis settings are ignored in favour of the file
+            **kwargs: passed to the constructor; the basis settings of :data:`.BASIS_FIELDS` are refused, since the
+                file is the basis and the fields would not describe it
 
         Returns:
             :class:`.AceFeaturizer`: featurizer over the elements the potential was fitted for
@@ -179,6 +200,9 @@ class AceFeaturizer(Featurizer):
             raise ValueError("elements must not be empty!")
         if len(set(self.elements)) != len(self.elements):
             raise ValueError(f"elements must be unique, not {self.elements}!")
+        # pyace lays the species blocks out in sorted order, whatever order they are given in, so two featurizers
+        # that differ only in that order must not compare unequal and build two engines for the same basis
+        object.__setattr__(self, "elements", tuple(sorted(self.elements)))
         if self.n_functions_per_element is not None and self.n_functions_per_element < 1:
             raise ValueError(
                 f"n_functions_per_element must be positive, not {self.n_functions_per_element}!"
@@ -188,6 +212,16 @@ class AceFeaturizer(Featurizer):
         if self.potential is not None:
             if not os.path.exists(self.potential):
                 raise FileNotFoundError(f"No such potential file: {self.potential}!")
+            given = [
+                field.name
+                for field in fields(self)
+                if field.name in BASIS_FIELDS and getattr(self, field.name) != field.default
+            ]
+            if given:
+                raise ValueError(
+                    f"The basis comes from {self.potential}, so {', '.join(given)} must not be given as well; "
+                    "the fields of this featurizer would not describe the basis it uses!"
+                )
             return
         if (self.n_radial is None) != (self.l_max is None):
             raise ValueError("n_radial and l_max must be given together, or neither of them!")

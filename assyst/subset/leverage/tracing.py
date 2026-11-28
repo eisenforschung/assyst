@@ -22,8 +22,10 @@ def trace(
     Args:
         structures (:class:`collections.abc.Sequence` of :class:`ase.Atoms`): the pool that was selected from
         selected (:class:`collections.abc.Iterable` of :class:`int`): indices returned by :func:`.select`
-        scores (:class:`numpy.ndarray` or None): per-structure leverage scores; computed with
-            :func:`.configuration_leverage` if not given
+        scores (:class:`numpy.ndarray` or None): per-structure leverage scores, as
+            ``select(..., return_scores=True)`` returns them.  Without them they are computed with
+            :func:`.configuration_leverage`, which then needs at least a `featurizer` keyword, and which must be
+            given the same weights and regularization the selection was made with
         step (callable): maps a structure to the name of the step that produced it; by default
             :func:`assyst.utils.step_of`, which reads the step ASSYST records itself, so generated, volume relaxed
             and fully relaxed structures report ``pyxtal``, ``volume_relax`` and ``full_relax``, perturbed ones their
@@ -36,6 +38,11 @@ def trace(
         the draw order, ``-1`` if discarded), ``score``, ``number_of_atoms``, ``volume_per_atom`` and ``formula``
     """
     if scores is None:
+        if "featurizer" not in kwargs:
+            raise ValueError(
+                "trace needs the scores of the selection, or a featurizer to compute them with; pass "
+                "`scores=` from `select(..., return_scores=True)`, which is also cheaper, or `featurizer=`!"
+            )
         scores = configuration_leverage(structures, **kwargs)
     scores = np.asarray(scores, dtype=float)
     if scores.shape != (len(structures),):
