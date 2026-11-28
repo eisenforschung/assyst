@@ -216,3 +216,99 @@ def test_configuration_leverage_outlier(rng):
     for force_weight in (None, 0.1):
         scores = configuration_leverage(pool, featurizer, force_weight=force_weight)
         assert scores.argmax() == len(pool) - 1, "The outlier structure must have the highest leverage!"
+
+
+# --- correspondence with the paper ---
+
+def test_leverage_scores_match_paper_hat_matrix(rng):
+    """Eq. 19 of the paper carries a likelihood precision beta, which only scales the scores.
+
+    ``H_lambda = A (beta A^T A + lambda G^T G)^-1 A^T`` equals ``beta^-1`` times what this module computes with
+    ``regularization = lambda / beta``, so the probabilities of Eq. 22 and 23 do not depend on beta at all.
+    """
+    matrix = rng.normal(size=(25, 6))
+    gamma = np.linspace(1.0, 3.0, 6)
+    regularization, beta = 0.3, 7.0
+    paper = np.diag(
+        matrix @ np.linalg.solve(beta * matrix.T @ matrix + regularization * np.diag(gamma**2), matrix.T)
+    )
+    scores = leverage_scores(matrix, regularization=regularization / beta, tikhonov=gamma)
+    np.testing.assert_allclose(
+        scores, beta * paper, atol=1e-12,
+        err_msg="Scores must be the diagonal of the paper's regularized hat matrix, up to the factor beta!",
+    )
+    np.testing.assert_allclose(
+        scores / scores.sum(), paper / paper.sum(), atol=1e-12,
+        err_msg="The selection probabilities must not depend on beta!",
+    )
+
+
+def test_configuration_leverage_takes_the_smoothness_prior_by_default(pool):
+    """The default regularization operator is the featurizer's smoothness prior, not the identity."""
+    featurizer = RadialFeaturizer(("Al", "Cu"), n_radial=4)
+    prior = featurizer.smoothness_prior()
+    np.testing.assert_allclose(
+        configuration_leverage(pool, featurizer, regularization=1.0),
+        configuration_leverage(pool, featurizer, regularization=1.0, tikhonov=prior),
+        err_msg="'smoothness' must use the prior the featurizer provides!",
+    )
+    assert not np.allclose(
+        configuration_leverage(pool, featurizer, regularization=1.0),
+        configuration_leverage(pool, featurizer, regularization=1.0, tikhonov=None),
+    ), "The prior must actually change the scores where the regularization is strong enough to matter!"
+    with pytest.raises(ValueError, match="smoothness"):
+        configuration_leverage(pool, featurizer, tikhonov="nonsense")
+
+
+def test_configuration_leverage_without_a_prior(copper):
+    """A featurizer that reports no degrees falls back to the identity, rather than failing."""
+    assert CountFeaturizer().smoothness_prior() is None
+    structures = [copper, copper.repeat((1, 2, 1))]
+    np.testing.assert_allclose(
+        configuration_leverage(structures, CountFeaturizer()),
+        configuration_leverage(structures, CountFeaturizer(), tikhonov=None),
+    )
+
+
+def test_design_matrix_per_structure_weights(copper):
+    """The weights of Eq. 9 are per configuration, so a scalar, a sequence and a callable must agree."""
+    featurizer = RadialFeaturizer(("Cu",), n_radial=3)
+    structures = [copper, copper.repeat((1, 2, 1))]
+    reference, _ = design_matrix(structures, featurizer, energy_weight=2.0, force_weight=0.1)
+    for energy_weight in ([2.0, 2.0], np.full(2, 2.0), lambda s: 2.0):
+        matrix, _ = design_matrix(structures, featurizer, energy_weight=energy_weight, force_weight=0.1)
+        np.testing.assert_allclose(matrix, reference, err_msg="Equal weights must give an equal design matrix!")
+
+    weights = [1.0, 3.0]
+    matrix, _ = design_matrix(structures, featurizer, energy_weight=weights)
+    for index, weight in enumerate(weights):
+        np.testing.assert_allclose(matrix[index], weight * featurizer(structures[index]).sum(axis=0))
+
+    forces, _ = design_matrix(structures, featurizer, force_weight=lambda s: 0.5 / len(s))
+    rows = 1 + 3 * len(copper)
+    np.testing.assert_allclose(
+        forces[1:rows],
+        -0.5 / len(copper) * featurizer.gradient(copper).reshape(3 * len(copper), -1),
+        err_msg="A callable force weight must be evaluated per structure!",
+    )
+
+    for bad in (np.ones(3), lambda s: -1.0, np.inf):
+        with pytest.raises(ValueError):
+            design_matrix(structures, featurizer, energy_weight=bad)
+
+
+def test_configuration_leverage_is_extensive(copper):
+    """Eq. 21 sums over rows, so scores grow with cell size unless the rows are made intensive.
+
+    The paper notes the assumption behind that -- ASSYST cells are small and of comparable size.  Per-structure
+    weights lift it: with an energy row per atom, a supercell and the cell it repeats become the same observation.
+    """
+    featurizer = RadialFeaturizer(("Cu",), n_radial=4)
+    structures = [copper, copper.repeat((2, 2, 2))]
+    extensive = configuration_leverage(structures, featurizer)
+    assert extensive[1] / extensive[0] > 10, "The plain sum of Eq. 21 must scale with the number of rows!"
+    intensive = configuration_leverage(structures, featurizer, energy_weight=lambda s: 1 / len(s))
+    np.testing.assert_allclose(
+        intensive[1], intensive[0], rtol=1e-10,
+        err_msg="Per-atom rows must score a supercell like the cell it repeats!",
+    )

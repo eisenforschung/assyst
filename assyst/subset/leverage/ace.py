@@ -1,4 +1,4 @@
-"""Linear Atomic Cluster Expansion features, the basis the paper selects on.
+"""Linear Atomic Cluster Expansion features, the kind of basis the paper selects on.
 
 Needs `pyace <https://github.com/ICAMS/python-ace>`__; everything else in :mod:`assyst.subset.leverage` works without
 it.
@@ -104,11 +104,17 @@ def _ace_engine(featurizer: "AceFeaturizer"):
 
 @dataclass(frozen=True, eq=True)
 class AceFeaturizer(Featurizer):
-    """Linear Atomic Cluster Expansion features, as used in the paper.
+    """Linear Atomic Cluster Expansion features, the kind of basis the paper selects on.
 
     Wraps the B-basis of `pyace <https://github.com/ICAMS/python-ace>`__: :meth:`~.AceFeaturizer.__call__` returns
     the per-atom B-basis projections and :meth:`~.AceFeaturizer.gradient` their position derivatives, so both
     energy-CUR and block-CUR selection work.  Species are laid out in blocks, one per element.
+
+    This is *a* linear ACE basis, not the paper's own one: the paper fits with `ACEpotentials.jl`, i.e. a
+    total-degree truncated basis (body order 3, ``totaldegree`` 17, ``rcut`` 6.5 Å) over Legendre radials in an
+    element-dependent distance transform, while pyace truncates per body order with ``nradmax``/``lmax`` over
+    (by default) spherical Bessel radials.  The selection math of :mod:`assyst.subset.leverage` does not care which
+    linear basis it scores on, but the scores of the two are not numerically identical.
 
     By default the basis is the one ``pacemaker -t`` writes into its ``input.yaml`` template
     (:data:`.PACEMAKER_FUNCTIONS`), but *without* its ``number_of_functions_per_element`` filter, so the full basis
@@ -204,6 +210,36 @@ class AceFeaturizer(Featurizer):
     def n_features(self) -> int:
         """Total number of basis functions over all species."""
         return _ace_engine(self)[3]
+
+    def smoothness_prior(self, l_weight: float = 1.5, power: float = 1.0) -> np.ndarray:
+        """Effective degree of each basis function, i.e. ``(1 + sum(n_t + l_weight * l_t))**power``.
+
+        Builds the paper's smoothness operator :math:`\\Gamma` from the radial and angular indices of the B-basis
+        functions, with the mixed degree of Eq. 7, so that regularized leverage scores can be computed as in
+        Eq. 19::
+
+            scores = configuration_leverage(pool, featurizer, regularization=lam,
+                                            tikhonov=featurizer.smoothness_prior())
+
+        The degrees are shifted by one, so that the lowest function is penalized as ``1`` instead of ``0``.  The
+        paper gives neither the exponent of the prior nor the regularization strength :math:`\\lambda` it fits with
+        (both come out of the Bayesian fit of `ACEpotentials.jl`), hence the defaults here are the plain degrees of
+        Eq. 7 with its :math:`w_L = 1.5`.
+
+        Args:
+            l_weight (:class:`float`): weight :math:`w_L` of the angular indices against the radial ones
+            power (:class:`float`): exponent applied to the degrees; ``1`` is the plain mixed degree
+
+        Returns:
+            :class:`numpy.ndarray`: ``(n_features,)`` positive degrees, laid out like the features
+        """
+        basis, _, _, n_features, shifts = _ace_engine(self)
+        degrees = np.zeros(n_features)
+        for element, shift in enumerate(shifts):
+            functions = list(basis.basis_rank1[element]) + list(basis.basis[element])
+            for index, function in enumerate(functions):
+                degrees[shift + index] = sum(n + l_weight * l for n, l in zip(function.ns, function.ls))
+        return (1 + degrees) ** power
 
     def _evaluate(self, structure: Atoms, gradient: bool):
         basis, _, calculator, _, shifts = _ace_engine(self)

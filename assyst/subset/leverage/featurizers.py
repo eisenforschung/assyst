@@ -42,6 +42,21 @@ class Featurizer(ABC):
         """
         raise NotImplementedError(f"{type(self).__name__} does not implement feature gradients.")
 
+    def smoothness_prior(self) -> np.ndarray | None:
+        """Diagonal of the smoothness operator :math:`\\Gamma`, one entry per feature.
+
+        Entry `k` is the effective degree :math:`\\gamma_k` of feature `k`.  It penalizes the rough, high-degree
+        directions of a fit (Eq. 11 of the paper) and enters the regularized leverage scores as the prior precision
+        :math:`\\Sigma_0^{-1} = \\lambda \\Gamma^T \\Gamma`, see :func:`.leverage_scores`.  Entries must be positive.
+
+        Optional; a featurizer whose features carry no notion of degree returns None and its scores are computed
+        with :math:`\\Gamma = 1`.
+
+        Returns:
+            :class:`numpy.ndarray` or None: ``(n_features,)`` degrees, or None if the features have no degrees
+        """
+        return None
+
 
 @dataclass(frozen=True, eq=True)
 class RadialFeaturizer(Featurizer):
@@ -79,6 +94,24 @@ class RadialFeaturizer(Featurizer):
         """Total number of features per atom."""
         s = len(self.elements)
         return s * (1 + s * self.n_radial)
+
+    def smoothness_prior(self, power: float = 1.0) -> np.ndarray:
+        """Effective degree of each feature, i.e. ``(1 + n)**power`` for the `n`-th radial function.
+
+        The radial index `n` is the degree of this basis; there is no angular part, so the paper's :math:`w_L` has
+        nothing to weight here.  The constant channel of a species is its one-body term and carries degree zero, so
+        it is penalized as ``1``, rather than left as an unpenalized direction.
+
+        Args:
+            power (:class:`float`): exponent applied to the degrees; ``1`` is the plain degree
+
+        Returns:
+            :class:`numpy.ndarray`: ``(n_features,)`` positive degrees
+        """
+        degrees = np.concatenate(
+            [[0.0], np.tile(np.arange(1, self.n_radial + 1), len(self.elements))]
+        )
+        return np.tile(1 + degrees, len(self.elements)) ** power
 
     def _species_indices(self, structure: Atoms) -> np.ndarray:
         index = {e: i for i, e in enumerate(self.elements)}

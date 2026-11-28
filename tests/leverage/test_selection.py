@@ -1,7 +1,9 @@
 import numpy as np
 import pytest
+from ase.build import bulk
 
 from assyst.subset.leverage import (
+    Featurizer,
     RadialFeaturizer,
     configuration_leverage,
     sample_without_replacement,
@@ -87,3 +89,23 @@ def test_select_input_validation(pool):
         select(pool, fraction=0.0)
     with pytest.raises(ValueError):
         select(pool, fraction=1.5)
+
+
+class ConstantFeaturizer(Featurizer):
+    """One constant channel per atom, so that every structure scores the same and selection stays cheap."""
+
+    def __call__(self, structure):
+        return np.ones((len(structure), 1))
+
+
+@pytest.mark.parametrize(
+    "size, fraction, expected",
+    [(100, 0.07, 7), (100, 0.55, 55), (50, 0.14, 7), (84, 0.3, 26), (10, 0.25, 3), (10, 1.0, 10)],
+)
+def test_select_fraction_rounding(size, fraction, expected):
+    """A fraction is rounded up to whole structures, but a fraction that lands on one is not pushed past it.
+
+    ``0.07 * 100`` is ``7.000000000000001`` in binary floating point, which must not ask for eight structures.
+    """
+    pool = [bulk("Cu")] * size
+    assert len(select(pool, fraction=fraction, featurizer=ConstantFeaturizer(), rng=0)) == expected

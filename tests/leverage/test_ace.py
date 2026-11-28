@@ -192,3 +192,55 @@ def test_ace_drives_selection(ace, aluminium):
     assert len(owners) == len(pool) + 3 * sum(len(s) for s in pool)
     selected = select(pool, number=2, featurizer=ace, rng=0)
     assert len(set(selected.tolist())) == 2
+
+
+@requires_pyace
+def test_ace_smoothness_prior_matches_the_mixed_degree(ace):
+    """The prior is the mixed degree of Eq. 7 of the paper, built from the indices of each basis function."""
+    from assyst.subset.leverage.ace import _ace_engine
+
+    basis = _ace_engine(ace)[0]
+    functions = list(basis.basis_rank1[0]) + list(basis.basis[0])
+    expected = np.array([1 + sum(n + 1.5 * l for n, l in zip(f.ns, f.ls)) for f in functions])
+
+    prior = ace.smoothness_prior()
+    assert prior.shape == (ace.n_features,)
+    np.testing.assert_allclose(prior, expected, err_msg="Prior must be 1 + sum(n + 1.5 l) per function!")
+    assert (prior > 0).all()
+    np.testing.assert_allclose(ace.smoothness_prior(power=2), expected**2)
+    np.testing.assert_allclose(
+        ace.smoothness_prior(l_weight=0.0),
+        [1 + sum(f.ns) for f in functions],
+        err_msg="l_weight must weight the angular indices only!",
+    )
+
+
+@requires_pyace
+def test_ace_prior_layout_matches_the_rank1_block(ace):
+    """The prior assumes the feature columns are laid out as pyace lists its basis: rank 1, then the rest.
+
+    Rank-1 functions sum a radial function over the neighbours, so at a fixed neighbour distance they grow linearly
+    with the number of neighbours whatever their directions.  Higher ranks couple neighbours and do not.
+    """
+    from ase import Atoms
+
+    from assyst.subset.leverage.ace import _ace_engine
+
+    rank1 = len(_ace_engine(ace)[0].basis_rank1[0])
+    directions = np.array([[1.0, 0.2, -0.3], [-0.6, 1.0, 0.1], [0.2, -0.9, 1.0], [-1.0, -0.1, -0.7]])
+    directions /= np.linalg.norm(directions, axis=1)[:, None]
+
+    central = []
+    for neighbours in (1, 2, 3, 4):
+        structure = Atoms("Al" * (1 + neighbours), cell=[30, 30, 30], pbc=True)
+        structure.positions[0] = 15.0
+        structure.positions[1:] = 15.0 + 2.5 * directions[:neighbours]
+        central.append(ace(structure)[0])
+
+    for neighbours, features in enumerate(central, start=1):
+        np.testing.assert_allclose(
+            features[:rank1], neighbours * central[0][:rank1], rtol=1e-10,
+            err_msg="The leading columns must be the rank-1 block, which is linear in the neighbour count!",
+        )
+    assert not np.allclose(central[-1][rank1:], 4 * central[0][rank1:]), \
+        "The columns after the rank-1 block must not be linear in the neighbour count!"

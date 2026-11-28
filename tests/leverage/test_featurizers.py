@@ -98,3 +98,15 @@ def test_featurizer_gradient_finite_differences(fixture, request):
                 atol=1e-6,
                 err_msg="Analytic gradient must match finite differences!",
             )
+
+
+def test_radial_smoothness_prior():
+    """The prior is the degree of each feature: the radial index, and zero for the one-body channel."""
+    featurizer = RadialFeaturizer(("Al", "Cu"), n_radial=2)
+    prior = featurizer.smoothness_prior()
+    assert prior.shape == (featurizer.n_features,)
+    assert (prior > 0).all(), "Every direction must be penalized, so that Gamma stays invertible!"
+    block = 1 + 2 * 2
+    np.testing.assert_array_equal(prior[:block], [1, 2, 3, 2, 3], err_msg="One-body channel first, then 1 + n!")
+    np.testing.assert_array_equal(prior[:block], prior[block:], err_msg="Species blocks must repeat!")
+    np.testing.assert_allclose(featurizer.smoothness_prior(power=2), prior**2)

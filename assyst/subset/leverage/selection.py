@@ -1,13 +1,13 @@
 """Drawing a subset of a structure pool from its leverage scores."""
 
 from math import ceil
-from typing import Iterable, Union
+from typing import Iterable, Literal, Union
 
 import numpy as np
 from ase import Atoms
 
 from .featurizers import Featurizer, RadialFeaturizer
-from .scores import configuration_leverage
+from .scores import Weight, configuration_leverage
 
 
 def sample_without_replacement(
@@ -17,7 +17,9 @@ def sample_without_replacement(
 ) -> np.ndarray:
     """Draw indices without replacement with probability proportional to `weights`.
 
-    Successively draws one index at a time with probabilities renormalized over the remaining ones.
+    Successively draws one index at a time with probabilities renormalized over the remaining ones, which is the
+    sampling without replacement with probabilities :math:`p_R = L_R / \\sum_{R'} L_{R'}` of Eq. 22 and 23 of the
+    paper.
 
     Args:
         weights (:class:`numpy.ndarray`): non-negative selection weights
@@ -53,10 +55,10 @@ def select(
     fraction: float | None = None,
     number: int | None = None,
     featurizer: Featurizer | None = None,
-    energy_weight: float = 1.0,
-    force_weight: float | None = None,
+    energy_weight: Weight = 1.0,
+    force_weight: Weight | None = None,
     regularization: float = 1e-8,
-    tikhonov: np.ndarray | None = None,
+    tikhonov: np.ndarray | Literal["smoothness"] | None = "smoothness",
     rng: Union[int, np.random.Generator, None] = None,
 ) -> np.ndarray:
     """Select a leverage-guided subset of a structure pool.
@@ -71,15 +73,18 @@ def select(
 
     Args:
         structures (:class:`collections.abc.Iterable` of :class:`ase.Atoms`): candidate pool
-        fraction (:class:`float`): fraction of the pool to select, in ``(0, 1]``; rounded up to full structures
+        fraction (:class:`float`): fraction of the pool to select, in ``(0, 1]``; rounded up to whole structures,
+            so that at least this fraction is selected
         number (:class:`int`): number of structures to select; give either this or `fraction`
         featurizer (:class:`.Featurizer` or None): computes the per-atom features; by default a
             :class:`.RadialFeaturizer` covering all elements in the pool
-        energy_weight (:class:`float`): weight of energy rows
-        force_weight (:class:`float` or None): weight of force rows; if None only energy rows enter and the
-            featurizer needs not implement gradients
+        energy_weight (:class:`float`, :class:`collections.abc.Sequence` or callable): weight of energy rows, see
+            :func:`.design_matrix`
+        force_weight (:class:`float`, :class:`collections.abc.Sequence`, callable or None): weight of force rows;
+            if None only energy rows enter and the featurizer needs not implement gradients
         regularization (:class:`float`): Tikhonov parameter, see :func:`.leverage_scores`
-        tikhonov (:class:`numpy.ndarray` or None): diagonal regularization operator, see :func:`.leverage_scores`
+        tikhonov (:class:`numpy.ndarray`, ``"smoothness"`` or None): diagonal regularization operator, see
+            :func:`.configuration_leverage`
         rng (:class:`int`, :class:`numpy.random.Generator`): seed or random number generator
 
     Returns:
@@ -94,7 +99,9 @@ def select(
     if fraction is not None:
         if not 0 < fraction <= 1:
             raise ValueError(f"fraction must be in range (0, 1], not {fraction}!")
-        number = ceil(fraction * len(structures))
+        # rounded, so that a fraction landing on a whole structure is not pushed past it by its own floating
+        # point representation: 0.07 * 100 is 7.000000000000001, which would ask for 8 structures
+        number = ceil(round(fraction * len(structures), 9))
     if featurizer is None:
         featurizer = RadialFeaturizer(tuple(sorted({str(sym) for s in structures for sym in s.symbols})))
     scores = configuration_leverage(
