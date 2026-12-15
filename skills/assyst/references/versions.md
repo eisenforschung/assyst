@@ -3,6 +3,17 @@
 Tags: `0.15.0` (2026-05-21), `0.16.0` (2026-07-30), `1.0.0-rc1`/`-rc2`, `1.0.0` (2026-10-22).
 Read off `git diff 0.16.0 1.0.0 -- assyst/`.
 
+## Porting 0.x code to 1.0
+
+1. Move the calculator into the settings:
+   `relax(structures, FullRelax(), calc)` → `relax(structures, FullRelax(calculator=calc))`.
+   The old call does not fail at the call site: `calc` lands in `drop_unconverged`, and
+   the relaxation raises `ValueError: ... has no calculator`.
+2. Check `info["relax_converged"]` (or pass `drop_unconverged=True`) before treating
+   relaxed structures as minima.
+3. Replace `len(info["lineage"])` stage counting with `assyst.utils.step_of()`.
+4. Re-run any filtering that used a scalar `DistanceFilter(r)`: on 0.x it passed everything.
+
 ## 0.16 → 1.0
 
 | area | 0.16 | 1.0 | migrate |

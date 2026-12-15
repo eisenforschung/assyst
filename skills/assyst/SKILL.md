@@ -6,8 +6,7 @@ description: >-
   crystals from pyxtal, then volume and full relaxations, then random rattles and
   strains, then filters. Read this BEFORE writing any assyst code, choosing
   perturbation amplitudes, relaxing seeds with a foundation model, or porting
-  assyst 0.x code to 1.x. The relax() signature changed in 1.0, and several defaults
-  silently drop or duplicate structures. Triggers: "assyst", "ASSYST",
+  assyst 0.x code (see references/versions.md). Triggers: "assyst", "ASSYST",
   "training set generation", "random symmetric structures", "pyxtal seeds",
   "Formulas.range", "assyst.crystals.sample", "VolumeRelax", "FullRelax",
   "Rattle", "Stretch", "RandomChoice", "perturb", "DistanceFilter",
@@ -42,29 +41,14 @@ particular MLIP, reference method or workflow manager.
   `assyst[plotneighborlist]` (matscipy, a faster neighbour list for filters and plots).
 - Requires Python ≥ 3.11 and `pyxtal >=1.0.1,<1.2`.
 
-## Check the version first
+## Version
 
-```python
-import importlib.metadata as md; print(md.version("assyst"))
-```
+This skill covers assyst ≥ 1.0. Check with
+`python -c "import importlib.metadata as md; print(md.version('assyst'))"`. If you are on
+0.x, or porting 0.x code, read `references/versions.md` first: the `relax()` signature
+changed in 1.0.
 
-**1.0.0 (2026-10) broke the relaxation API.** Code written for 0.x will not run as is.
-See `references/versions.md` for every difference.
-
-| | 0.x (≤ 0.16) | ≥ 1.0 |
-|---|---|---|
-| calculator | `relax(structures, settings, calc)` | `relax(structures, VolumeRelax(calculator=calc))` |
-| third positional arg of `relax` | `calculator` | `drop_unconverged: bool` |
-| unconverged relaxations | returned silently, no flag | kept, `info["relax_converged"] = False`, plus a `UserWarning` |
-| "which step made this?" | infer it from `len(info["lineage"])` | `assyst.utils.step_of(atoms)` (`"pyxtal"`, `"volume_relax"`, …) |
-| `DistanceFilter(scalar)` | **broken: accepts everything** | works |
-| `DistanceFilter` neighbour cutoff | fixed at 5 Å | adapts to the radii |
-
-The 0.x call `relax(structures, FullRelax(), calc)` does not attach `calc` on 1.0: it
-passes `calc` as `drop_unconverged`, and the relaxation raises
-`ValueError: ... has no calculator` unless the structures already carry `.calc`.
-
-## Core workflow (assyst ≥ 1.0)
+## Core workflow
 
 ```python
 import numpy as np
@@ -80,7 +64,7 @@ rng = np.random.default_rng(2025)               # ONE generator for the whole ru
 # 1. sample: Cu1..Cu4, all 230 space groups (incompatible pairs are skipped)
 formulas = Formulas.range("Cu", 1, 5)
 radii = {"Cu": 1.0}                             # per-element radius; a pair is rejected if d < r_i + r_j
-seeds = list(filter(AspectFilter(6),           # larger cells: see pitfall 8 (RuntimeError ends the stream)
+seeds = list(filter(AspectFilter(6),           # larger cells: see pitfall 8
                     sample(formulas, max_atoms=4, tolerance=radii, rng=rng)))
 
 # 2. relax: volume first, then everything
@@ -97,13 +81,15 @@ perturbed = list(perturb(fullmin, 4 * [rattle] + 4 * [stretch],
                          filters=[DistanceFilter(radii)]))
 
 # 4. combine and filter. Every stage goes into the training set, not only the perturbed ones.
-training = [s.copy() for s in filter(VolumeFilter(300), filter(DistanceFilter(radii),
-            seeds + volmin + fullmin + perturbed))]
+training = [s.copy() for s in filter(VolumeFilter(300) & DistanceFilter(radii),
+                                     seeds + volmin + fullmin + perturbed)]
 # .copy() drops the relaxer's SinglePointCalculator. Now label `training` with your reference method.
 ```
 
 Notes on the code above:
 
+- Every random step takes `rng` (an integer seed or a `numpy.random.Generator`). With a
+  constant seed the whole run is exactly reproducible.
 - `sample` is a **generator** and `relax`/`perturb` are lazy, so `list(...)` them before
   reusing the results. `relax` and `perturb` copy their inputs and never mutate them.
 - A `calculator` may be an ASE `Calculator`, or an `assyst.calculators.AseCalculatorConfig`
@@ -128,82 +114,55 @@ Notes on the code above:
 | | `max_structures`, `rng`, `dim` | cap / seed or `Generator` / 0–3 for point, rod, layer and space groups |
 | `Relax` subclasses | `max_steps=100`, `force_tolerance=1e-3` (eV/Å), `algorithm="LBFGS"\|"BFGS"\|"FIRE"`, `calculator` | `Relax` moves positions only. `CellRelax`: shape at fixed volume. `VolumeRelax`: isotropic scaling only. `SymmetryRelax`: everything, but keeps the space group. `FullRelax`: everything. |
 | | `pressure=0.0` | **in eV/Å³** (the ASE convention, not GPa): `1 GPa = ase.units.GPa ≈ 0.00624 eV/Å³` |
-| `relax(structures, settings, drop_unconverged=False)` | | ≥ 1.0 only |
+| `relax(structures, settings, drop_unconverged=False)` | | unconverged results are kept with `info["relax_converged"] = False` and a `UserWarning`; `True` drops them |
 | `Rattle(sigma, create_supercells=False, rng=None)` | `sigma` in Å | Gaussian standard deviation per Cartesian component |
 | `ElementScaledRattle(sigma, reference, ...)` | `sigma` relative | multiplied by `reference[element]` (Å). Every element must be present in `reference`. |
 | `Stretch(hydro, shear, minimum_strain=1e-3, rng=None)` | maxima | each diagonal and off-diagonal strain component is ±U(min(floor, max), max) |
 | `RandomChoice(a, b, chance, rng)` | `chance` | probability of **b**, not of a |
 | `perturb(structures, perturbations, filters=None, retries=10)` | | yields one structure per (input, perturbation) pair that passes the filters within `retries` |
-| `DistanceFilter(radii)` | `dict[str, float]` or a scalar (≥ 1.0) | rejects if any pair has d < r_i + r_j (radii **summed**, so use roughly half a bond length). `.to_tol_matrix()` turns it into a pyxtal tolerance. |
+| `DistanceFilter(radii)` | `dict[str, float]` or a scalar | rejects if any pair has d < r_i + r_j (radii **summed**, so use roughly half a bond length). `.to_tol_matrix()` turns it into a pyxtal tolerance. |
 | `AspectFilter(6)`, `VolumeFilter(max)` / `VolumeFilter(min, max)` | | longest/shortest lattice vector; Å³ per atom |
 | `EnergyFilter(min_energy, max_energy)`, `ForceFilter(max_force)` | eV/atom; eV/Å | need a `SinglePointCalculator` on each structure, otherwise `ValueError` |
 | filter algebra | `&`, `\|` | for `FilterBase` subclasses. Any `callable(Atoms) -> bool` also works. |
 
 Metadata in `atoms.info`: `uuid`, `seed` (the uuid of the original crystal), `lineage` (the
-uuids of all parents), `step` (≥ 1.0), `perturbation`, `relax_converged` (≥ 1.0),
+uuids of all parents), `step`, `perturbation`, `relax_converged`,
 `symmetry`/`requested spacegroup`, `spacegroup` (the actual one, which can be higher) and
 `repeat`. A crystal from `sample()` carries the space-group keys; a crystal from a single
 `pyxtal(group, species, num_ions)` call carries only `uuid`/`seed`/`step`.
 
-## Pitfalls (each one has happened in real use)
+## Pitfalls
 
-1. **A fixed integer seed inside a per-seed function replays the same random draws for
-   every seed.** `Stretch(..., rng=0)` turns the integer into a fresh
-   `default_rng(0)` each time the object is built. In one campaign a helper built the
-   perturbation objects with `rng=i` once per seed crystal. Across 120 seeds, perturbation
-   *k* then had the same strain matrix: only 89 distinct strains among 711 perturbed
-   structures. Build the perturbations once and share one `Generator`, or derive the seed
-   from the crystal (`np.random.default_rng([base_seed, seed_index])`). Inference, not
-   yet run: a process-pool or HPC executor pickles the perturbation objects, so every
-   worker starts from the same RNG state and the same effect can appear.
-2. **Perturbation amplitudes decide what the training set covers.** One campaign used
-   amplitudes 5–40× below the upstream recipe (`Rattle` 0.1 Å, `Stretch(0.05, 0.005)`).
-   Its design matrices were close to singular (condition numbers around 10¹⁵–10²⁸), and the
-   fits extrapolated badly. The published-amplitude variant (±80 % hydrostatic, ±20 %
-   shear) was the most transferable of all the methods compared, and the only one that
-   kept diamond-Si stable. A training set certifies what its amplitudes cover and nothing
-   beyond. Do not shrink them "to be safe".
-3. **When `minimum_strain` exceeds a maximum, the floor is ignored and the clamp is degenerate.**
-   For example, `Stretch(hydro=0.05, shear=0.005, minimum_strain=0.01)` draws
-   U(min(0.01, 0.005), 0.005), so **every** shear component is exactly ±0.005. assyst only
-   emits a `UserWarning`. Read your warnings, and report the strain distribution that was
-   actually drawn rather than the one you configured.
-4. **Single-atom cells are dropped silently from rattles.** `rattle()` raises `ValueError`
-   on a 1-atom cell, and `perturb()` swallows every `ValueError`, including inside a
-   `Rattle + Stretch` series. As a result, unary 1-atom minima get no rattled children.
-   Use `Rattle(..., create_supercells=True)` (2×2×2 repeat), or count the output per
-   perturbation type.
-5. **Foundation-model references have holes.** When relaxing with a universal MLIP (GRACE,
-   MACE, …), some relaxations fall into spurious deep minima and return fused cells with
-   absurd energies. A fused structure poisons the training set and every perturbation
-   built from it. DFT rarely fails this way, so the canonical recipe has no gate here. Add
-   `filter(DistanceFilter(radii), ...)` after **each** relaxation. After labelling, add an
-   energy-per-atom floor as a second, independent tripwire. **Count** every drop and report
-   it. A silent filter hides a result.
-6. **The default pyxtal tolerance can produce fused seeds for large atoms.**
-   `tolerance="metallic"` allowed, for example, Yb pairs at about half the equilibrium
-   spacing. Without relaxation those seeds were lost to the hole filter: in one campaign,
-   43 % of structures and 38 of 120 seeds. Pass `tolerance=` the same radii dict (or
-   `DistanceFilter`) that you filter with later. For the low-level `pyxtal()` wrapper use
-   `tm=DistanceFilter(radii).to_tol_matrix()`, and optionally `factor=` (pyxtal's volume
-   factor, passed through `**kwargs`).
-7. **The radii dict must cover every element.** A missing element gets NaN, every
-   comparison with it is False, and no pair involving it is ever rejected.
-   `DistanceFilter({"Cu": 1.0})` accepts an Ag cell with 1.8 Å bonds. On ≤ 0.16 a
-   **scalar** radius also accepted everything.
-8. **Atom counts refer to pyxtal's conventional cell.** fcc (225) needs a multiple of 4
-   atoms and bcc (229) a multiple of 2. With `Formulas.range("Cu", 1, 3)` most cubic groups
-   are skipped silently (only 2 of the 6 pairs in {Cu1, Cu2} × {194, 225, 229} build). The
-   (formula × group) grid is **finite**, and many pairs are incompatible. A
-   one-at-a-time stream runs dry well below `len(formulas) * 230`. For more structures,
-   loop over repeated passes with a continuing `Generator`.
-   **pyxtal can raise `RuntimeError` ("long time to generate structure, check inputs"), and
-   `sample()` does not catch it** (1.0.0 catches only `ValueError`). One hard (formula,
-   group) pair then ends the whole stream with a traceback, and everything not yet
-   `list()`ed is lost. It happens with tight tolerances and larger cells: Cu1..Cu10 with
-   `tolerance={"Cu": 1.0}` failed after a few minutes, while Cu1..Cu4 did not. A tight
-   radii tolerance is also slower (Cu1..Cu4: 110 s against 18 s for `"metallic"`). For
-   large grids, call `sample` per pair with a shared `Generator` and skip failures:
+1. **Perturbation amplitudes set what the training set covers.** Small rattles and strains
+   give near-duplicate structures, and the fitted potential extrapolates badly outside
+   them. Start from the recipe above and do not shrink the amplitudes "to be safe".
+2. **When `minimum_strain` exceeds a maximum, the floor is ignored.** `Stretch(hydro=0.05,
+   shear=0.005, minimum_strain=0.01)` draws every shear component as exactly ±0.005.
+   assyst only emits a `UserWarning`, so read your warnings.
+3. **Single-atom cells get no rattled children.** `rattle()` raises `ValueError` on a
+   1-atom cell and `perturb()` skips structures that raise `ValueError`, also inside a
+   `Rattle + Stretch` series. Use `Rattle(..., create_supercells=True)` (2×2×2 repeat).
+4. **Foundation-model relaxations can collapse.** A universal MLIP (GRACE, MACE, …) can
+   relax a seed into a spurious deep minimum with fused atoms, and every perturbation
+   built from it inherits the defect. Filter with `DistanceFilter(radii)` after each
+   relaxation, and after labelling add a lower bound on the energy per atom. Count what
+   each filter drops.
+5. **The default pyxtal tolerance can produce fused seeds for large atoms.**
+   `tolerance="metallic"` is too loose for some elements. Pass `tolerance=` the same radii
+   dict (or `DistanceFilter`) that you filter with later. For the low-level `pyxtal()`
+   wrapper use `tm=DistanceFilter(radii).to_tol_matrix()`.
+6. **The radii dict must cover every element.** A missing element gets NaN, every
+   comparison with it is False, and no pair involving it is ever rejected:
+   `DistanceFilter({"Cu": 1.0})` accepts any Ag cell.
+7. **Atom counts refer to pyxtal's conventional cell, so many (formula, group) pairs do
+   not build.** fcc (225) needs a multiple of 4 atoms and bcc (229) a multiple of 2;
+   `sample()` skips incompatible pairs silently, and the stream runs dry well below
+   `len(formulas) * 230`. For more structures, run further passes with the same
+   `Generator`.
+8. **pyxtal can raise `RuntimeError` ("long time to generate structure"), and `sample()`
+   does not catch it.** The error ends the stream, and everything not yet consumed is
+   lost. It occurs with tight tolerances and larger cells. For large grids, call `sample`
+   per pair and skip failures:
    ```python
    seeds = []
    for f in formulas:
@@ -214,28 +173,18 @@ uuids of all parents), `step` (≥ 1.0), `perturbation`, `relax_converged` (≥ 
                pass                                   # count these and report them
    ```
 9. **A structure needs a uuid before lineage means anything.** `sample()`/`pyxtal()`
-   structures carry a `uuid`. Seeds made any other way (`ase.build.bulk`, a database)
-   do not, and their first relaxation then starts the lineage from scratch, one level too
-   shallow. Call `assyst.utils.update_uuid(atoms, step="my_source")` on foreign seeds. On
-   ≥ 1.0, use `step_of()` to identify the stage instead of counting `lineage`.
+   structures carry a `uuid`; seeds from elsewhere (`ase.build.bulk`, a database) do not.
+   Call `assyst.utils.update_uuid(atoms, step="my_source")` on them. Use `step_of()` to
+   identify a structure's stage.
 10. **`RandomChoice(a, b, chance)` picks `b` with probability `chance`.** In the recipe
-    above, 0.7 therefore favours the second argument (shear, measured at 0.697).
-    Filters shift the mix further: `perturb()` redraws a rejected structure, so the choice
-    that fails the filter more often is under-represented. In the core workflow above,
-    on Cu with EMT, 222 hydrostatic against 1398 shear strains came out (14 % against the
-    nominal 30 %), because ±80 % compressions often fail `DistanceFilter`. Count `step_of()`
-    per perturbation.
-11. **`EnergyFilter`/`ForceFilter(missing="ignore")` pass everything**, labelled structures
-    included (verified on 0.16 and 1.0.0). Keep the default
-    `missing="error"` and apply these filters only to labelled structures.
-12. **ASSYST-style data has almost no short contacts.** In one 1.7 M-structure set, only 14
-    structures had a pair below 1.5 Å. A fit from scratch never sees core repulsion and can
-    fuse dimers. If short-range behaviour matters, add compressed or dimer structures, or a
-    repulsive baseline. A related effect: the data are energetically narrow (74 % within
-    2 eV/atom of the minimum), so set energy-weighting windows (for example pacemaker's
-    `DElow`) from the measured spread, not from a published default.
-13. **Upstream is `eisenforschung/assyst`.** Older personal forks are stale and lack
-    modules such as `assyst.plot`.
+    above, 0.7 therefore favours the second argument. `perturb()` redraws structures that
+    fail its filters, so the choice that fails more often ends up under-represented.
+11. **`EnergyFilter`/`ForceFilter(missing="ignore")` pass every structure**, labelled or
+    not. Keep the default `missing="error"` and apply these filters to labelled structures
+    only.
+12. **The `DistanceFilter` radii set the shortest contact in the training set.** A
+    potential fitted from scratch never sees anything closer. If short-range behaviour
+    matters, add compressed or dimer structures, or a repulsive baseline.
 
 ## Verifying the output
 
@@ -249,7 +198,6 @@ print(sum(not s.info.get("relax_converged", True) for s in fullmin), "unconverge
 print(len(seeds), "seeds;", len({s.info["seed"] for s in perturbed}), "seeds have perturbed children")
 # expect ~8 per minimum; far fewer means a silent drop (1-atom rattles, filters)
 print(len(perturbed) / len(fullmin), "perturbed per minimum")
-# strain diversity: perturbation k must not repeat across seeds (pitfall 1)
 ```
 
 - **Coverage plots** (`assyst.plot`): `volume_histogram`, `distance_histogram(rmax=6,
@@ -258,10 +206,7 @@ print(len(perturbed) / len(fullmin), "perturbed per minimum")
   recompute neighbour lists on every call, so subsample very large sets first.
 - **Minimum distance**: no structure should sit below your `DistanceFilter` floor. Look at
   the min-distance histogram for a cluster far below the bulk (fused cells).
-- **Reproducibility**: run the pipeline twice with the same seed and compare positions and
-  cells. `sample` with an integer or `Generator` `rng` is deterministic.
 - **After labelling**: histogram the energy per atom (a far-left tail means holes) and the
   force components. Report every dropped structure by reason.
 
-See `references/api.md` for signatures and `references/versions.md` for the 0.x → 1.x
-differences.
+See `references/api.md` for signatures and `references/versions.md` for porting 0.x code.
