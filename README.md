@@ -32,14 +32,15 @@ the issues.
 
 ## Citation
 
-Please use the following citation when referencing the method in your work or use [this file](CITATION.ciff).
+If you use this software, please cite our article in the Journal of Open Source Software, or use [this file](CITATION.cff).
+For the method itself, see [[1]](https://doi.org/10.1038/s41524-025-01669-4).
 
 ```
 @article{Poul2026,
   title={ASSYST: A Python package for automated generation of training data for machine learning interatomic potentials},
   volume={11},
   ISSN={2475-9066},
-  url={http://dx.doi.org/10.21105/joss.11133},
+  url={https://doi.org/10.21105/joss.11133},
   DOI={10.21105/joss.11133},
   number={127},
   journal={Journal of Open Source Software},

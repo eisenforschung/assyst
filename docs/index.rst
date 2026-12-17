@@ -4,11 +4,11 @@
 ASSYST documentation
 ====================
 
-.. image:: https://zenodo.org/badge/997271420.svg
-   :target: https://doi.org/10.5281/zenodo.15744358
+.. image:: https://joss.theoj.org/papers/10.21105/joss.11133/status.svg
+   :target: https://doi.org/10.21105/joss.11133
 
-.. image:: https://codecov.io/gh/pmrv/assyst/graph/badge.svg?token=NIEJ01UMJF
-   :target: https://codecov.io/gh/pmrv/assyst
+.. image:: https://codecov.io/gh/eisenforschung/assyst/graph/badge.svg?token=9PHHWIQ92Z
+   :target: https://codecov.io/gh/eisenforschung/assyst
 
 ASSYST is the Automated Small Symmetric Structure Training, a training protocol, aimed at providing comprehensive,
 transferable training sets for machine learning interatomic potentials (MLIP) automatically. A detailed explanation and
@@ -53,6 +53,33 @@ Create a minimally viable training set in just 5 lines of python!
    calc = Morse()
    relaxed = list(relax(structures, FullRelax(), calc))
    training_set = list(perturb(relaxed, [Rattle(sigma=0.1)]))
+
+Citation
+--------
+
+If you use this software, please cite our article in the `Journal of Open Source Software
+<https://doi.org/10.21105/joss.11133>`_, or use the `CITATION.cff
+<https://github.com/eisenforschung/assyst/blob/main/CITATION.cff>`_ file.
+
+.. code-block:: bibtex
+
+   @article{Poul2026,
+     title={ASSYST: A Python package for automated generation of training data for machine learning interatomic potentials},
+     volume={11},
+     ISSN={2475-9066},
+     url={https://doi.org/10.21105/joss.11133},
+     DOI={10.21105/joss.11133},
+     number={127},
+     journal={Journal of Open Source Software},
+     publisher={The Open Journal},
+     author={Poul, Marvin and Neugebauer, Jörg},
+     year={2026},
+     month=Nov,
+     pages={11133}
+   }
+
+For the method itself, see `Poul et al., npj Comput. Mater. 11, 174 (2025)
+<https://doi.org/10.1038/s41524-025-01669-4>`_.
 
 
 .. toctree::
