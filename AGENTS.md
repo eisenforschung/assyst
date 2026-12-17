@@ -4,7 +4,7 @@ Cross-tool entry point for AI coding agents (Codex, Cursor, Aider, Claude, ...).
 
 ## TL;DR
 
-`assyst` — Automated Small SYmmetric Structure Training. Generates symmetric crystal-structure datasets for training ML interatomic potentials. Built on ASE; agnostic to MLIP, reference data, and workflow manager. Paper: [npj Comp. Mater. 11, 174 (2025)](https://doi.org/10.1038/s41524-025-01669-4).
+`assyst` — Automated Small SYmmetric Structure Training. Generates symmetric crystal-structure datasets for training ML interatomic potentials. Built on ASE; agnostic to MLIP, reference data, and workflow manager. Software paper: [JOSS 11, 11133 (2026)](https://doi.org/10.21105/joss.11133); method paper: [npj Comp. Mater. 11, 174 (2025)](https://doi.org/10.1038/s41524-025-01669-4).
 
 ## Commands
 
@@ -53,6 +53,20 @@ Min-dep CI (`.github/workflows/test-minimum-deps.yml`, PR #140) installs every d
 - Notebooks are committed with executed outputs only.
 
 ## Citation
+
+Software (preferred; matches `CITATION.cff`):
+
+```
+@article{Poul2026,
+    title = {ASSYST: A Python package for automated generation of training data for machine learning interatomic potentials},
+    journal = {Journal of Open Source Software},
+    author = {Poul, Marvin and Neugebauer, Jörg},
+    volume = {11}, number = {127}, pages = {11133}, year = {2026},
+    doi = {10.21105/joss.11133},
+}
+```
+
+Method:
 
 ```
 @article{poul2025automated,
