@@ -9,11 +9,11 @@ from typing import Self, Iterable, Iterator, Literal, overload, Union
 import numpy as np
 from .filters import DistanceFilter
 from .utils import update_uuid
-
 from ase import Atoms
 from pyxtal import pyxtal as _pyxtal
 from pyxtal.msg import Comp_CompatibilityError
 from pyxtal.tolerance import Tol_matrix
+from pymatgen.core import Element, Molecule
 from tqdm.auto import tqdm
 
 
@@ -48,7 +48,7 @@ def _structure_info(atoms: Atoms, group: int, repeat: int = 0) -> dict:
 
 def pyxtal(
     group: Union[int, list[int]],
-    species: tuple[str],
+    species: tuple[str | Molecule],
     num_ions: tuple[int],
     dim: Literal[0, 1, 2, 3] = 3,
     repeat: int = 1,
@@ -69,9 +69,14 @@ def pyxtal(
     of :class:`dict` containing the keys `atoms`, `symmetry` and `repeat` for the ASE structure, the symmetry group
     number and which iteration it is, respectively.
 
+    `species` may also be a list of pyxtal molecule or strings specifing molecules recognized by pyxtal like "H2O".
+    In this case all species must be molecules and pyxtal will be instructed to build a molecular crystal instead.
+    Depending on the point group of the molecule this can significantly restrict the space groups which can be sampled.
+    Test and tread with care.
+
     Args:
         group (list of int, or int): the symmetry group to generate or a list of them
-        species (tuple of str): which species to include, defines the stoichiometry together with `num_ions`
+        species (tuple of str or :class:`pymatgen.core.structure.Molecule`): which species to include, defines the stoichiometry together with `num_ions`
         num_ions (tuple of int): how many of each species to include, defines the stoichiometry together with `species`
         dim (int): dimensionality of the symmetry group, 0 is point groups, 1 is rod groups, 2 is layer groups and 3 is space groups
         repeat (:class:`int`): how many random structures to generate
@@ -86,6 +91,7 @@ def pyxtal(
     Raises:
         ValueError: if `species` and `num_ions` are not of the same length
         ValueError: if stoichiometry and symmetry group are incompatible and allow_exceptions==False or only one structure is requested
+        ValueError: if only some of `species` are molecules
     """
 
     if len(species) != len(num_ions):
@@ -93,12 +99,19 @@ def pyxtal(
             "species and num_ions must be of same length, "
             f"not {species} and {num_ions}!"
         )
+    def is_atom(name):
+        return isinstance(name, str) and Element.is_valid_symbol(name)
+
+    # anything that is not an element symbol is left to pyxtal to resolve as a molecule
+    molecular = not any(is_atom(name) for name in species)
+    if not molecular and not all(is_atom(name) for name in species):
+        raise ValueError("All species must be all atoms or molecules. Mixed crystals are not supported yet.")
     stoich = _formula_string(species, num_ions)
 
     _rng = np.random.default_rng(rng)
 
     def generate(group):
-        s = _pyxtal()
+        s = _pyxtal(molecular=molecular)
         try:
             s.from_random(
                 dim=dim,

@@ -31,6 +31,7 @@ classifiers = [
 #license-file = ["LICENSE"]
 dependencies = [
     "pyxtal>=1.0.1,<1.2.0",
+    "pymatgen>=2024.3.1,<=2026.10.24",
     "tqdm>=4.31,<5",
     "ase>=3.24,<4",
     "matplotlib>=3.8,<4",
