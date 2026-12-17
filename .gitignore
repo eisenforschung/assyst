@@ -5,3 +5,7 @@ dist/
 .ipynb_checkpoints/
 __pycache__/
 *.py[cod]
+
+# Sphinx build output; docs/conf.py copies notebooks/ here at build time
+docs/_build/
+docs/notebooks/
