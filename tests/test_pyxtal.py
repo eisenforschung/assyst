@@ -1,6 +1,7 @@
 import pytest
 from ase import Atoms
 from assyst.crystals import pyxtal
+from pyxtal.tolerance import Tol_matrix
 
 
 def test_num_ions_and_species_length_mismatch_one():
@@ -115,3 +116,41 @@ def test_mixed_species_detected_by_element_symbol(species):
     """Element symbols are atoms and everything else is a molecule, so these lists are mixed and must raise!"""
     with pytest.raises(ValueError, match="Mixed crystals are not supported"):
         pyxtal(1, species=species, num_ions=[1, 1])
+
+
+# minimum distances no structure can satisfy, so pyxtal.from_random gives up and raises RuntimeError
+_IMPOSSIBLE_TOLERANCE = {"tm": Tol_matrix(("Fe", "Fe", 50.0)), "max_count": 1}
+
+
+def test_molecule_incompatible_with_group_raises_value_error():
+    """A molecule whose point group fits no Wyckoff site of the group must raise ValueError, not pyxtal's error!"""
+    with pytest.raises(ValueError, match="Symmetry group 225 incompatible"):
+        pyxtal(225, ["H2O"], [1], rng=0)
+
+
+def test_molecule_incompatible_with_group_is_skipped():
+    """allow_exceptions=True should skip incompatible molecular groups and keep the compatible ones!"""
+    with pytest.warns(UserWarning, match=r"Groups \[225, 4\] could not be generated with stoichiometry H2O1!") as record:
+        result = pyxtal([1, 225, 4], ["H2O"], [1], rng=0, allow_exceptions=True)
+    ours = [w for w in record if "stoichiometry" in str(w.message)]
+    assert len(ours) == 1, "only the incompatible groups should warn!"
+    assert [r["symmetry"] for r in result] == [1], "the compatible group should still be generated!"
+
+
+def test_give_up_raises_value_error():
+    """pyxtal giving up after max_count attempts must raise ValueError for a single structure!"""
+    with pytest.raises(ValueError, match="Could not generate symmetry group 2") as info:
+        pyxtal(2, ["Fe"], [2], rng=0, **_IMPOSSIBLE_TOLERANCE)
+    assert isinstance(info.value.__cause__, RuntimeError), "pyxtal's RuntimeError should be chained!"
+
+
+def test_give_up_is_skipped_and_warned_separately():
+    """With allow_exceptions=True, groups pyxtal gives up on are skipped and reported apart from incompatible ones!"""
+    with pytest.warns(UserWarning) as record:
+        result = pyxtal([2, 194], ["Fe"], [1], rng=0, allow_exceptions=True, **_IMPOSSIBLE_TOLERANCE)
+    assert result == [], "no structure can satisfy the tolerance!"
+    messages = sorted(str(w.message) for w in record if "stoichiometry" in str(w.message))
+    assert messages == [
+        "Groups [194] could not be generated with stoichiometry Fe1!",
+        "pyxtal gave up on groups [2] with stoichiometry Fe1 after max_count attempts!",
+    ], "incompatible and given-up groups should be reported in separate warnings!"
