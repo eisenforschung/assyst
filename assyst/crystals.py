@@ -11,7 +11,7 @@ from .filters import DistanceFilter
 from .utils import update_uuid
 from ase import Atoms
 from pyxtal import pyxtal as _pyxtal
-from pyxtal.msg import Comp_CompatibilityError
+from pyxtal.msg import Error as PyxtalError
 from pyxtal.tolerance import Tol_matrix
 from pymatgen.core import Element, Molecule
 from tqdm.auto import tqdm
@@ -44,6 +44,11 @@ def _structure_info(atoms: Atoms, group: int, repeat: int = 0) -> dict:
         "requested spacegroup": group,
         "spacegroup": _get_real_spacegroup(atoms),
     }
+
+
+# returned by pyxtal()'s generate() for a group it cannot combine with the stoichiometry, or gives up on
+_INCOMPATIBLE = object()
+_GAVE_UP = object()
 
 
 def pyxtal(
@@ -80,7 +85,9 @@ def pyxtal(
         num_ions (tuple of int): how many of each species to include, defines the stoichiometry together with `species`
         dim (int): dimensionality of the symmetry group, 0 is point groups, 1 is rod groups, 2 is layer groups and 3 is space groups
         repeat (:class:`int`): how many random structures to generate
-        allow_exceptions (:class:`bool`): when generating multiple structures, silence errors when the requested stoichiometry and symmetry group are incompatible
+        allow_exceptions (:class:`bool`): when generating multiple structures, skip symmetry groups that cannot be
+            generated instead of raising: those incompatible with the requested stoichiometry (or, for molecules, with
+            the molecule's point group), and those for which pyxtal gives up after `max_count` failed attempts
         rng (:class:`int`, :class:`numpy.random.Generator`): seed or random number generator
         **kwargs: passed to `pyxtal.pyxtal` function verbatim
 
@@ -91,6 +98,7 @@ def pyxtal(
     Raises:
         ValueError: if `species` and `num_ions` are not of the same length
         ValueError: if stoichiometry and symmetry group are incompatible and allow_exceptions==False or only one structure is requested
+        ValueError: if pyxtal gives up generating a structure and allow_exceptions==False or only one structure is requested
         ValueError: if only some of `species` are molecules
     """
 
@@ -121,13 +129,20 @@ def pyxtal(
                 random_state=_rng,
                 **kwargs,
             )
-        except Comp_CompatibilityError:
+        except PyxtalError:
+            # stoichiometry, or for molecular crystals the molecule's point group, fits no Wyckoff sites of the group
             if not allow_exceptions:
                 raise ValueError(
                     f"Symmetry group {group} incompatible with stoichiometry {stoich}!"
                 ) from None
-            else:
-                return None
+            return _INCOMPATIBLE
+        except RuntimeError as e:
+            # pyxtal.from_random gives up after `max_count` attempts that all produced invalid structures
+            if not allow_exceptions:
+                raise ValueError(
+                    f"Could not generate symmetry group {group} with stoichiometry {stoich}: {e}"
+                ) from e
+            return _GAVE_UP
         s = s.to_ase()
         update_uuid(s, step="pyxtal")
         s.wrap(center=(0, 0, 0))
@@ -141,17 +156,27 @@ def pyxtal(
         structures = []
         if isinstance(group, int):
             group = [group]
+        incompatible_groups = []
         failed_groups = []
         for g in tqdm(group, desc="Spacegroups"):
             for i in range(repeat):
                 s = generate(g)
-                if s is None:
+                if s is _INCOMPATIBLE:
+                    incompatible_groups.append(g)
+                    continue
+                if s is _GAVE_UP:
                     failed_groups.append(g)
                     continue
                 structures.append({"atoms": s} | _structure_info(s, g, repeat=i))
+        if len(incompatible_groups) > 0:
+            warn(
+                f"Groups [{', '.join(map(str, incompatible_groups))}] could not be generated with stoichiometry {stoich}!",
+                stacklevel=2,
+            )
         if len(failed_groups) > 0:
             warn(
-                f"Groups [{', '.join(map(str, failed_groups))}] could not be generated with stoichiometry {stoich}!",
+                f"pyxtal gave up on groups [{', '.join(map(str, failed_groups))}] with stoichiometry {stoich} "
+                "after max_count attempts!",
                 stacklevel=2,
             )
         return structures
@@ -302,8 +327,8 @@ def _draw_structures(grid, dim, tm, rng) -> Iterator[Atoms]:
             try:
                 atoms = pyxtal(group, elements, num_atoms, dim=dim, tm=tm, rng=rng)
             except ValueError:
-                # formula and space group are incompatible; pyxtal() raises instead of warning when only a
-                # single structure is requested
+                # formula and space group are incompatible, or pyxtal gave up on them; pyxtal() raises instead of
+                # warning when only a single structure is requested
                 continue
         atoms.info.update(_structure_info(atoms, group))
         yield atoms

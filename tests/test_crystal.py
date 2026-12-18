@@ -206,6 +206,11 @@ class TestSampleIncompatibleGridPoints(unittest.TestCase):
                 self.assertEqual(list(sample([{"Mg": 1}], [194], shuffle=shuffle, rng=0)), [])
                 self.assertEqual(len(list(sample([{"Mg": 1}], [194, 1], shuffle=shuffle, rng=0))), 1)
 
+    def test_incompatible_molecular_grid_points_are_skipped(self):
+        """One H2O fits no Wyckoff site of groups 225 or 4 (Symm_CompatibilityError); sample() should skip them."""
+        structures = list(sample([{"H2O": 1}], [225, 1, 4], tolerance="molecular", rng=0))
+        self.assertEqual([s.info["symmetry"] for s in structures], [1])
+
 
 class TestSampleSpaceGroupsArguments(unittest.TestCase):
     def test_invalid_dim(self):
