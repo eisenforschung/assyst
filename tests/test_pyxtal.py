@@ -145,16 +145,15 @@ def test_give_up_raises_value_error():
     assert isinstance(info.value.__cause__, RuntimeError), "pyxtal's RuntimeError should be chained!"
 
 
-def test_give_up_is_skipped_and_warned_with_reason():
-    """With allow_exceptions=True, all failed groups are listed together and giving up adds a warning with the reason!"""
+def test_give_up_is_skipped_and_marked_in_single_warning():
+    """With allow_exceptions=True, one warning lists all failed groups and marks those pyxtal gave up on!"""
     with pytest.warns(UserWarning) as record:
-        result = pyxtal([2, 194], ["Fe"], [1], rng=0, allow_exceptions=True, **_IMPOSSIBLE_TOLERANCE)
+        result = pyxtal([2, 194, 1], ["Fe"], [1], rng=0, allow_exceptions=True, **_IMPOSSIBLE_TOLERANCE)
     assert result == [], "no structure can satisfy the tolerance!"
-    messages = sorted(str(w.message) for w in record if "stoichiometry" in str(w.message))
+    messages = [str(w.message) for w in record if "stoichiometry" in str(w.message)]
     assert messages == [
-        "Groups [2, 194] could not be generated with stoichiometry Fe1!",
-        "pyxtal gave up on symmetry group 2 with stoichiometry Fe1: long time to generate structure, check inputs",
-    ], "one warning should list all failed groups, another give the reason for giving up!"
+        "Groups [2 (gave up), 194, 1 (gave up)] could not be generated with stoichiometry Fe1!"
+    ], "there should be one warning per call, however many groups pyxtal gives up on!"
 
 
 @pytest.mark.parametrize("error", [AtomTypeError, ConformerError])
