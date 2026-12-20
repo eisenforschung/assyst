@@ -4,7 +4,7 @@ import warnings
 from abc import ABC, abstractmethod
 from ase import Atoms
 from typing import Iterable, Callable, Self, Iterator, Union
-from dataclasses import dataclass
+from dataclasses import KW_ONLY, dataclass
 import numpy as np
 
 from .filters import Filter
@@ -74,10 +74,10 @@ def _ensure_perturbation(p: "Perturbation") -> "PerturbationABC":
     return p if isinstance(p, PerturbationABC) else FunctionPerturbation(p)
 
 
-Coupling = bool | tuple[float, float, float] | np.ndarray
+AxesCoupling = bool | tuple[float, float, float] | np.ndarray
 
 
-def _coupling_direction(coupling: Coupling) -> np.ndarray | None:
+def _coupling_direction(coupling: AxesCoupling) -> np.ndarray | None:
     """Diagonal strain direction scaled to a largest component of magnitude 1, or None for independent strains."""
     if coupling is False:
         return None
@@ -93,9 +93,10 @@ def stretch(
     structure: Atoms,
     hydro: float,
     shear: float,
+    *,
     minimum_strain=1e-3,
+    coupling: AxesCoupling = False,
     rng: Union[int, np.random.Generator, None] = None,
-    coupling: Coupling = False,
 ) -> Atoms:
     """Randomly stretch cell with uniform noise.
 
@@ -116,9 +117,9 @@ def stretch(
         hydro (:class:`float`): maximum hydrostatic (diagonal) strain magnitude
         shear (:class:`float`): maximum shear (off-diagonal) strain magnitude
         minimum_strain (:class:`float`): minimum strain magnitude to ensure structures differ from the original
-        rng (:class:`int`, :class:`numpy.random.Generator`): seed or random number generator
         coupling (:class:`bool` or three :class:`float`): `False` for independent diagonal strains; `True` or a
             direction to scale the diagonal along
+        rng (:class:`int`, :class:`numpy.random.Generator`): seed or random number generator
 
     Raises:
         ValueError: if `coupling` is not a bool or three finite numbers, not all zero
@@ -278,10 +279,11 @@ class Stretch(RngMixin, PerturbationABC):
 
     hydro: float
     shear: float
+    _: KW_ONLY
     minimum_strain: float = 1e-3
-    rng: Union[int, np.random.Generator, None] = None
-    coupling: Coupling = False
+    coupling: AxesCoupling = False
     "`False` for independent diagonal strains; `True` or a direction to scale the diagonal along, see :func:`.stretch`."
+    rng: Union[int, np.random.Generator, None] = None
 
     def __post_init__(self):
         super().__post_init__()
@@ -291,7 +293,9 @@ class Stretch(RngMixin, PerturbationABC):
 
     def __call__(self, structure: Atoms):
         structure = super().__call__(structure)
-        return stretch(structure, self.hydro, self.shear, self.minimum_strain, rng=self.rng, coupling=self.coupling)
+        return stretch(
+            structure, self.hydro, self.shear, minimum_strain=self.minimum_strain, coupling=self.coupling, rng=self.rng
+        )
 
     def __str__(self):
         if self.coupling is False:
