@@ -1,6 +1,7 @@
 import pytest
 from ase import Atoms
 from assyst.crystals import pyxtal
+from pyxtal.msg import AtomTypeError, ConformerError
 from pyxtal.tolerance import Tol_matrix
 
 
@@ -139,18 +140,48 @@ def test_molecule_incompatible_with_group_is_skipped():
 
 def test_give_up_raises_value_error():
     """pyxtal giving up after max_count attempts must raise ValueError for a single structure!"""
-    with pytest.raises(ValueError, match="Could not generate symmetry group 2") as info:
+    with pytest.raises(ValueError, match="gave up on symmetry group 2 with stoichiometry Fe2") as info:
         pyxtal(2, ["Fe"], [2], rng=0, **_IMPOSSIBLE_TOLERANCE)
     assert isinstance(info.value.__cause__, RuntimeError), "pyxtal's RuntimeError should be chained!"
 
 
-def test_give_up_is_skipped_and_warned_separately():
-    """With allow_exceptions=True, groups pyxtal gives up on are skipped and reported apart from incompatible ones!"""
+def test_give_up_is_skipped_and_warned_with_reason():
+    """With allow_exceptions=True, all failed groups are listed together and giving up adds a warning with the reason!"""
     with pytest.warns(UserWarning) as record:
         result = pyxtal([2, 194], ["Fe"], [1], rng=0, allow_exceptions=True, **_IMPOSSIBLE_TOLERANCE)
     assert result == [], "no structure can satisfy the tolerance!"
     messages = sorted(str(w.message) for w in record if "stoichiometry" in str(w.message))
     assert messages == [
-        "Groups [194] could not be generated with stoichiometry Fe1!",
-        "pyxtal gave up on groups [2] with stoichiometry Fe1 after max_count attempts!",
-    ], "incompatible and given-up groups should be reported in separate warnings!"
+        "Groups [2, 194] could not be generated with stoichiometry Fe1!",
+        "pyxtal gave up on symmetry group 2 with stoichiometry Fe1: long time to generate structure, check inputs",
+    ], "one warning should list all failed groups, another give the reason for giving up!"
+
+
+@pytest.mark.parametrize("error", [AtomTypeError, ConformerError])
+def test_other_pyxtal_errors_propagate(monkeypatch, error):
+    """pyxtal errors about bad input must not be mistaken for an incompatible group!"""
+
+    def from_random(self, **kwargs):
+        raise error("bad input")
+
+    monkeypatch.setattr("assyst.crystals._pyxtal.from_random", from_random)
+    with pytest.raises(error):
+        pyxtal([1, 2], ["Fe"], [1], allow_exceptions=True)
+
+
+@pytest.mark.parametrize("kwargs, expected", [({}, 10), ({"max_count": 3}, 3)])
+def test_max_count_is_number_of_attempts(monkeypatch, kwargs, expected):
+    """pyxtal must give up after exactly max_count attempts, 10 by default!"""
+    import pyxtal as pyxtal_package
+
+    attempts = []
+    original = pyxtal_package.random_crystal
+
+    def random_crystal(*args, **kw):
+        attempts.append(1)
+        return original(*args, **kw)
+
+    monkeypatch.setattr(pyxtal_package, "random_crystal", random_crystal)
+    with pytest.raises(ValueError, match="gave up"):
+        pyxtal(2, ["Fe"], [1], rng=0, tm=_IMPOSSIBLE_TOLERANCE["tm"], **kwargs)
+    assert len(attempts) == expected, "pyxtal should try max_count times before giving up!"
