@@ -46,6 +46,32 @@ def _structure_info(atoms: Atoms, group: int, repeat: int = 0) -> dict:
     }
 
 
+MOLECULAR_VOLUME_FACTOR = (0.5, 1.1)
+"""Default range of pyxtal's volume factor for molecular crystals.
+
+pyxtal estimates the cell volume of a molecular crystal as the factor times the summed volume of a padded box around
+each molecule, without any random spread.  At pyxtal's default factor of 1.1 this gives cells 1.5-1.7x less dense than
+experiment for H2O, NH3 and benzene; a factor of about 0.7 matches their experimental densities.  Drawing the factor
+from this range covers roughly 0.7-1.6x the experimental volume.  Below about 0.4 pyxtal can take very long to place
+larger molecules such as benzene.
+"""
+
+
+def _check_volume_factor(
+    volume_factor: float | tuple[float, float] | list[float] | None,
+) -> float | tuple[float, float] | None:
+    """Return `volume_factor` with a range as a tuple; raise ValueError if it is not positive or not ordered."""
+    if volume_factor is None:
+        return None
+    if isinstance(volume_factor, (tuple, list)):
+        volume_factor = tuple(volume_factor)
+        if len(volume_factor) != 2 or not 0 < volume_factor[0] <= volume_factor[1]:
+            raise ValueError(f"volume_factor range must be (low, high) with 0 < low <= high, not {volume_factor}!")
+    elif not volume_factor > 0:
+        raise ValueError(f"volume_factor must be positive, not {volume_factor}!")
+    return volume_factor
+
+
 def pyxtal(
     group: Union[int, list[int]],
     species: tuple[str | Molecule],
@@ -54,6 +80,7 @@ def pyxtal(
     repeat: int = 1,
     allow_exceptions: bool = True,
     rng: Union[int, np.random.Generator, None] = None,
+    volume_factor: float | tuple[float, float] | None = None,
     **kwargs,
 ) -> Union[Atoms, list[dict]]:
     """
@@ -74,6 +101,11 @@ def pyxtal(
     Depending on the point group of the molecule this can significantly restrict the space groups which can be sampled.
     Test and tread with care.
 
+    pyxtal sets the cell volume from the species and `volume_factor`.  For atomic crystals it already draws the volume
+    per atom at random between covalent and van der Waals radii; for molecular crystals the volume is fixed by the
+    factor alone.  Passing a range `(low, high)` as `volume_factor` draws a new factor uniformly from it for every
+    structure, so that molecular crystals, too, are sampled over a range of densities.
+
     Args:
         group (list of int, or int): the symmetry group to generate or a list of them
         species (tuple of str or :class:`pymatgen.core.structure.Molecule`): which species to include, defines the stoichiometry together with `num_ions`
@@ -82,6 +114,9 @@ def pyxtal(
         repeat (:class:`int`): how many random structures to generate
         allow_exceptions (:class:`bool`): when generating multiple structures, silence errors when the requested stoichiometry and symmetry group are incompatible
         rng (:class:`int`, :class:`numpy.random.Generator`): seed or random number generator
+        volume_factor (float or tuple of two floats, optional): scales the cell volume pyxtal estimates; if a tuple,
+            a factor is drawn uniformly from this range for each structure; if None, use
+            :data:`.MOLECULAR_VOLUME_FACTOR` for molecular crystals and pyxtal's default (1.1) for atomic ones
         **kwargs: passed to `pyxtal.pyxtal` function verbatim
 
     Returns:
@@ -92,6 +127,8 @@ def pyxtal(
         ValueError: if `species` and `num_ions` are not of the same length
         ValueError: if stoichiometry and symmetry group are incompatible and allow_exceptions==False or only one structure is requested
         ValueError: if only some of `species` are molecules
+        ValueError: if `volume_factor` is not positive or not an ordered range
+        TypeError: if both `volume_factor` and pyxtal's own `factor` keyword are given
     """
 
     if len(species) != len(num_ions):
@@ -106,11 +143,22 @@ def pyxtal(
     molecular = not any(is_atom(name) for name in species)
     if not molecular and not all(is_atom(name) for name in species):
         raise ValueError("All species must be all atoms or molecules. Mixed crystals are not supported yet.")
+    if "factor" in kwargs:
+        if volume_factor is not None:
+            raise TypeError("Pass the volume factor either as volume_factor or as factor, not both!")
+        volume_factor = kwargs.pop("factor")
+    volume_factor = _check_volume_factor(volume_factor)
+    if volume_factor is None and molecular:
+        volume_factor = MOLECULAR_VOLUME_FACTOR
     stoich = _formula_string(species, num_ions)
 
     _rng = np.random.default_rng(rng)
 
     def generate(group):
+        if isinstance(volume_factor, tuple):
+            kwargs["factor"] = _rng.uniform(*volume_factor)
+        elif volume_factor is not None:
+            kwargs["factor"] = volume_factor
         s = _pyxtal(molecular=molecular)
         try:
             s.from_random(
@@ -290,7 +338,7 @@ def _stoichiometries(
         yield tuple(stoich.keys()), tuple(stoich.values())
 
 
-def _draw_structures(grid, dim, tm, rng) -> Iterator[Atoms]:
+def _draw_structures(grid, dim, tm, rng, volume_factor=None) -> Iterator[Atoms]:
     """Draw one structure per (formula, space group) pair in `grid`, in the order given.
 
     Pairs :mod:`pyxtal` cannot combine (stoichiometry incompatible with the group) are skipped, so a structure is
@@ -300,7 +348,9 @@ def _draw_structures(grid, dim, tm, rng) -> Iterator[Atoms]:
         bar.set_description(f"{_formula_string(elements, num_atoms)} ({group})")
         with catch_warnings(category=UserWarning, action="ignore"):
             try:
-                atoms = pyxtal(group, elements, num_atoms, dim=dim, tm=tm, rng=rng)
+                atoms = pyxtal(
+                    group, elements, num_atoms, dim=dim, tm=tm, rng=rng, volume_factor=volume_factor
+                )
             except ValueError:
                 # formula and space group are incompatible; pyxtal() raises instead of warning when only a
                 # single structure is requested
@@ -321,6 +371,7 @@ def sample(
     ) = "metallic",
     shuffle: bool = False,
     rng: Union[int, np.random.Generator, None] = None,
+    volume_factor: float | tuple[float, float] | None = None,
 ) -> Iterator[Atoms]:
     """
     Create symmetric random structures.
@@ -351,6 +402,8 @@ def sample(
         shuffle (bool): draw (formula, space group) pairs in random order and generate one structure at a time,
             instead of one formula after the other
         rng (:class:`int`, :class:`numpy.random.Generator`): seed or random number generator
+        volume_factor (float or tuple of two floats, optional): scales the cell volume pyxtal estimates, see
+            :func:`.pyxtal`; a tuple draws a new factor from that range for every structure
 
     Yields:
         :class:`ase.Atoms`: random symmetric crystal structures
@@ -358,6 +411,7 @@ def sample(
 
     if not 0 <= dim <= 3:
         raise ValueError(f"dim must be in range [0, 3], not {dim}!")
+    volume_factor = _check_volume_factor(volume_factor)
 
     # number of (sub-)periodic symmetry groups available in 0-3 dimensions
     max_group = [58, 75, 80, 230][dim]
@@ -395,10 +449,11 @@ def sample(
     rng = np.random.default_rng(rng)
     if shuffle:
         grid = [grid[i] for i in rng.permutation(len(grid))]
-    yield from islice(_draw_structures(grid, dim, tm, rng), max_structures)
+    yield from islice(_draw_structures(grid, dim, tm, rng, volume_factor), max_structures)
 
 
 __all__ = [
+    "MOLECULAR_VOLUME_FACTOR",
     "pyxtal",
     "Formulas",
     "sample",
