@@ -1,7 +1,7 @@
 import pytest
 from ase import Atoms
 from assyst.crystals import sample, Formulas, pyxtal
-from assyst.perturbations import perturb, Rattle, Stretch, CoupledStretch, Series, rattle
+from assyst.perturbations import perturb, Rattle, Stretch, Series, rattle
 from assyst.relaxations import relax, Relax
 from assyst.calculators import Morse
 
@@ -63,12 +63,6 @@ def test_individual_perturbations():
     s_stretched = st(s.copy())
     assert s_stretched.info["uuid"] != "initial-uuid"
     assert s_stretched.info["lineage"] == ["initial-uuid"]
-
-    # CoupledStretch
-    cs = CoupledStretch(0.1)
-    s_coupled = cs(s.copy())
-    assert s_coupled.info["uuid"] != "initial-uuid"
-    assert s_coupled.info["lineage"] == ["initial-uuid"]
 
 def test_series_perturbation():
     s = Atoms("Cu2", positions=[[0,0,0], [1,1,1]], cell=[3,3,3], pbc=True)

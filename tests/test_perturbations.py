@@ -9,9 +9,7 @@ from ase import Atoms
 from ase.build import bulk
 from ase.data import atomic_numbers
 
-from assyst.perturbations import (
-    rattle, element_scaled_rattle, stretch, coupled_stretch, Rattle, Stretch, CoupledStretch, Series, RandomChoice, perturb
-)
+from assyst.perturbations import rattle, element_scaled_rattle, stretch, Rattle, Stretch, Series, RandomChoice, perturb
 from tests.strategies.strategies import random_element_structures
 
 
@@ -260,14 +258,19 @@ def test_element_scaled_rattle_respects_element_specific_sigma(simple_structure,
 if __name__ == '__main__':
     unittest.main()
 
-    def test_coupled_stretch_scales_cell_uniformly(self):
-        """Test that coupled_stretch scales all cell vectors by one factor within range and keeps fractional positions."""
+    def _diagonal_strains(self, original, stretched):
+        epsilon = np.linalg.inv(original.cell.array) @ stretched.cell.array - np.identity(3)
+        return np.diag(epsilon), epsilon[np.triu_indices(3, k=1)]
+
+    def test_stretch_coupling_true_scales_uniformly(self):
+        """Test that coupling=True scales all axes by one factor within range and keeps fractional positions."""
         structure = Atoms('Cu3', scaled_positions=[[0, 0, 0], [0.3, 0.1, 0.5], [0.6, 0.7, 0.2]],
                           cell=[[3.0, 0.2, 0.1], [0.4, 3.5, 0.3], [0.2, 0.5, 4.0]], pbc=True)
         hydro, minimum_strain = 0.5, 0.05
         signs = set()
         for seed in range(50):
-            stretched = coupled_stretch(structure.copy(), hydro=hydro, minimum_strain=minimum_strain, rng=seed)
+            stretched = stretch(structure.copy(), hydro=hydro, shear=0.0, minimum_strain=minimum_strain,
+                                coupling=True, rng=seed)
             factor = stretched.cell.array / structure.cell.array
             self.assertTrue(np.allclose(factor, factor[0, 0]), "All cell entries must be scaled by the same factor")
             self.assertTrue(minimum_strain <= abs(factor[0, 0] - 1) <= hydro)
@@ -275,21 +278,39 @@ if __name__ == '__main__':
             signs.add(np.sign(factor[0, 0] - 1))
         self.assertEqual(signs, {-1.0, 1.0}, "Both compression and expansion must occur")
 
-    def test_coupled_stretch_zero_is_noop(self):
-        """Test that coupled_stretch with hydro=0 leaves the structure unchanged."""
-        stretched = coupled_stretch(self.structure.copy(), hydro=0.0)
-        self.assertTrue(np.array_equal(stretched.cell.array, self.structure.cell.array))
-        self.assertTrue(np.array_equal(stretched.positions, self.structure.positions))
+    def test_stretch_coupling_direction(self):
+        """Test that a coupling direction fixes the ratios of the diagonal strains and scales the largest into range."""
+        hydro, minimum_strain = 0.3, 0.01
+        for direction in [(1, 1, 0), (2, -1, 0), np.array([0.0, 0.0, 5.0])]:
+            d = np.asarray(direction, dtype=float)
+            for seed in range(20):
+                stretched = stretch(self.structure.copy(), hydro=hydro, shear=0.0, minimum_strain=minimum_strain,
+                                    coupling=direction, rng=seed)
+                diag, off = self._diagonal_strains(self.structure, stretched)
+                s = diag[np.argmax(np.abs(d))]
+                self.assertTrue(minimum_strain <= abs(s) <= hydro)
+                self.assertTrue(np.allclose(diag, s * d / np.abs(d).max()))
+                self.assertTrue(np.allclose(off, 0))
 
-    def test_coupled_stretch_warns_below_minimum_strain(self):
-        """Test that coupled_stretch warns and stays within hydro when hydro < minimum_strain."""
-        with self.assertWarns(UserWarning):
-            stretched = coupled_stretch(self.structure.copy(), hydro=1e-4, minimum_strain=1e-3, rng=0)
-        factor = stretched.cell.array[0, 0] / self.structure.cell.array[0, 0]
-        self.assertAlmostEqual(abs(factor - 1), 1e-4)
+    def test_stretch_coupling_keeps_independent_shear(self):
+        """Test that shear strains are still drawn when the diagonal is coupled."""
+        stretched = stretch(self.structure.copy(), hydro=0.1, shear=0.1, minimum_strain=0.01, coupling=True, rng=0)
+        diag, off = self._diagonal_strains(self.structure, stretched)
+        self.assertTrue(np.allclose(diag, diag[0]))
+        self.assertTrue(np.all((0.01 <= np.abs(off)) & (np.abs(off) <= 0.1)))
 
-    def test_coupled_stretch_class(self):
-        """Test the CoupledStretch class."""
-        stretched = CoupledStretch(hydro=0.1)(self.structure.copy())
-        self.assertEqual(stretched.info['perturbation'], 'coupled_stretch(hydro=0.1)')
-        self.assertEqual(stretched.info['step'], 'coupled_stretch(hydro=0.1)')
+    def test_stretch_coupling_invalid(self):
+        """Test that invalid coupling values raise ValueError in the function and the class."""
+        for coupling in [(0, 0, 0), (1, 1), (1, np.nan, 0), [[1, 1, 1]]]:
+            with self.assertRaises(ValueError):
+                stretch(self.structure.copy(), hydro=0.1, shear=0.1, coupling=coupling)
+            with self.assertRaises(ValueError):
+                Stretch(hydro=0.1, shear=0.1, coupling=coupling)
+
+    def test_stretch_class_coupling_str(self):
+        """Test that the coupling appears in the perturbation string only when set."""
+        self.assertEqual(str(Stretch(hydro=0.1, shear=0.0)), 'stretch(hydro=0.1, shear=0.0)')
+        self.assertEqual(str(Stretch(hydro=0.1, shear=0.0, coupling=True)),
+                         'stretch(hydro=0.1, shear=0.0, coupling=True)')
+        self.assertEqual(str(Stretch(hydro=0.1, shear=0.0, coupling=np.array([1, 1, 0]))),
+                         'stretch(hydro=0.1, shear=0.0, coupling=(1.0, 1.0, 0.0))')

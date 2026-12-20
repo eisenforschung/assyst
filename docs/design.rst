@@ -50,8 +50,8 @@ Reading the figure top-to-bottom, the canonical ASSYST workflow is:
 3. :mod:`assyst.perturbations` — :func:`~assyst.perturbations.perturb`
    expands each minimum into a cloud of nearby configurations via
    :class:`~assyst.perturbations.Rattle`,
-   :class:`~assyst.perturbations.Stretch`,
-   :class:`~assyst.perturbations.CoupledStretch`, and their additive/random
+   :class:`~assyst.perturbations.Stretch` (independent or, with
+   ``coupling``, coupled diagonal strains), and their additive/random
    combinations.
 4. :mod:`assyst.filters` — :func:`python:filter` (the standard built-in) is
    composed with :class:`~assyst.filters.FilterBase` subclasses such as
