@@ -9,7 +9,9 @@ from ase import Atoms
 from ase.build import bulk
 from ase.data import atomic_numbers
 
-from assyst.perturbations import rattle, element_scaled_rattle, stretch, Rattle, Stretch, Series, RandomChoice, perturb
+from assyst.perturbations import (
+    rattle, element_scaled_rattle, stretch, coupled_stretch, Rattle, Stretch, CoupledStretch, Series, RandomChoice, perturb
+)
 from tests.strategies.strategies import random_element_structures
 
 
@@ -257,3 +259,37 @@ def test_element_scaled_rattle_respects_element_specific_sigma(simple_structure,
 
 if __name__ == '__main__':
     unittest.main()
+
+    def test_coupled_stretch_scales_cell_uniformly(self):
+        """Test that coupled_stretch scales all cell vectors by one factor within range and keeps fractional positions."""
+        structure = Atoms('Cu3', scaled_positions=[[0, 0, 0], [0.3, 0.1, 0.5], [0.6, 0.7, 0.2]],
+                          cell=[[3.0, 0.2, 0.1], [0.4, 3.5, 0.3], [0.2, 0.5, 4.0]], pbc=True)
+        hydro, minimum_strain = 0.5, 0.05
+        signs = set()
+        for seed in range(50):
+            stretched = coupled_stretch(structure.copy(), hydro=hydro, minimum_strain=minimum_strain, rng=seed)
+            factor = stretched.cell.array / structure.cell.array
+            self.assertTrue(np.allclose(factor, factor[0, 0]), "All cell entries must be scaled by the same factor")
+            self.assertTrue(minimum_strain <= abs(factor[0, 0] - 1) <= hydro)
+            self.assertTrue(np.allclose(stretched.get_scaled_positions(), structure.get_scaled_positions()))
+            signs.add(np.sign(factor[0, 0] - 1))
+        self.assertEqual(signs, {-1.0, 1.0}, "Both compression and expansion must occur")
+
+    def test_coupled_stretch_zero_is_noop(self):
+        """Test that coupled_stretch with hydro=0 leaves the structure unchanged."""
+        stretched = coupled_stretch(self.structure.copy(), hydro=0.0)
+        self.assertTrue(np.array_equal(stretched.cell.array, self.structure.cell.array))
+        self.assertTrue(np.array_equal(stretched.positions, self.structure.positions))
+
+    def test_coupled_stretch_warns_below_minimum_strain(self):
+        """Test that coupled_stretch warns and stays within hydro when hydro < minimum_strain."""
+        with self.assertWarns(UserWarning):
+            stretched = coupled_stretch(self.structure.copy(), hydro=1e-4, minimum_strain=1e-3, rng=0)
+        factor = stretched.cell.array[0, 0] / self.structure.cell.array[0, 0]
+        self.assertAlmostEqual(abs(factor - 1), 1e-4)
+
+    def test_coupled_stretch_class(self):
+        """Test the CoupledStretch class."""
+        stretched = CoupledStretch(hydro=0.1)(self.structure.copy())
+        self.assertEqual(stretched.info['perturbation'], 'coupled_stretch(hydro=0.1)')
+        self.assertEqual(stretched.info['step'], 'coupled_stretch(hydro=0.1)')
