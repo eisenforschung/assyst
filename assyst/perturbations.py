@@ -4,7 +4,7 @@ import warnings
 from abc import ABC, abstractmethod
 from ase import Atoms
 from typing import Iterable, Callable, Self, Iterator, Union
-from dataclasses import dataclass
+from dataclasses import KW_ONLY, dataclass
 import numpy as np
 
 from .filters import Filter
@@ -74,17 +74,41 @@ def _ensure_perturbation(p: "Perturbation") -> "PerturbationABC":
     return p if isinstance(p, PerturbationABC) else FunctionPerturbation(p)
 
 
+AxesCoupling = bool | tuple[float, float, float] | np.ndarray
+
+
+def _coupling_direction(coupling: AxesCoupling) -> np.ndarray | None:
+    """Diagonal strain direction scaled to a largest component of magnitude 1, or None for independent strains."""
+    if coupling is False:
+        return None
+    if coupling is True:
+        return np.ones(3)
+    direction = np.asarray(coupling, dtype=float)
+    if direction.shape != (3,) or not np.all(np.isfinite(direction)) or not np.any(direction):
+        raise ValueError(f"coupling must be a bool or three finite numbers, not all zero; got {coupling!r}")
+    return direction / np.abs(direction).max()
+
+
 def stretch(
     structure: Atoms,
     hydro: float,
     shear: float,
+    *,
     minimum_strain=1e-3,
+    coupling: AxesCoupling = False,
     rng: Union[int, np.random.Generator, None] = None,
 ) -> Atoms:
     """Randomly stretch cell with uniform noise.
 
     Ensures at least `minimum_strain` strain to avoid structures very close to their original structures.
     These don't offer a lot of new information and can also confuse VASP's symmetry analyzer.
+
+    By default the three diagonal strains are drawn independently, so all three axes are rarely compressed or expanded
+    together. `coupling` draws one diagonal strain magnitude and applies it along a fixed direction instead:
+    with direction :math:`d` and a strain :math:`s = \\pm u`, :math:`u` uniform in [`minimum_strain`, `hydro`], the
+    diagonal strains are :math:`s\\, d_i / \\max_j |d_j|`. `True` means :math:`d = (1, 1, 1)`, a uniform scaling of
+    the cell that keeps its shape; `(1, 0, 0)` is a uniaxial and `(1, 1, 0)` a biaxial strain. Shear strains are drawn
+    independently either way.
 
     Operates INPLACE.
 
@@ -93,8 +117,14 @@ def stretch(
         hydro (:class:`float`): maximum hydrostatic (diagonal) strain magnitude
         shear (:class:`float`): maximum shear (off-diagonal) strain magnitude
         minimum_strain (:class:`float`): minimum strain magnitude to ensure structures differ from the original
+        coupling (:class:`bool` or three :class:`float`): `False` for independent diagonal strains; `True` or a
+            direction to scale the diagonal along
         rng (:class:`int`, :class:`numpy.random.Generator`): seed or random number generator
+
+    Raises:
+        ValueError: if `coupling` is not a bool or three finite numbers, not all zero
     """
+    direction = _coupling_direction(coupling)
     _rng = np.random.default_rng(rng)
 
     def get_strains(max_strain, size):
@@ -119,7 +149,10 @@ def stretch(
     strain += strain.T
 
     # Diagonal elements
-    np.fill_diagonal(strain, 1 + get_strains(hydro, 3))
+    if direction is None:
+        np.fill_diagonal(strain, 1 + get_strains(hydro, 3))
+    else:
+        np.fill_diagonal(strain, 1 + get_strains(hydro, 1) * direction)
 
     structure.set_cell(structure.cell.array @ strain, scale_atoms=True)
     return structure
@@ -246,15 +279,28 @@ class Stretch(RngMixin, PerturbationABC):
 
     hydro: float
     shear: float
+    _: KW_ONLY
     minimum_strain: float = 1e-3
+    coupling: AxesCoupling = False
+    "`False` for independent diagonal strains; `True` or a direction to scale the diagonal along, see :func:`.stretch`."
     rng: Union[int, np.random.Generator, None] = None
+
+    def __post_init__(self):
+        super().__post_init__()
+        _coupling_direction(self.coupling)
+        if not isinstance(self.coupling, bool):
+            object.__setattr__(self, "coupling", tuple(float(c) for c in self.coupling))
 
     def __call__(self, structure: Atoms):
         structure = super().__call__(structure)
-        return stretch(structure, self.hydro, self.shear, self.minimum_strain, rng=self.rng)
+        return stretch(
+            structure, self.hydro, self.shear, minimum_strain=self.minimum_strain, coupling=self.coupling, rng=self.rng
+        )
 
     def __str__(self):
-        return f"stretch(hydro={self.hydro}, shear={self.shear})"
+        if self.coupling is False:
+            return f"stretch(hydro={self.hydro}, shear={self.shear})"
+        return f"stretch(hydro={self.hydro}, shear={self.shear}, coupling={self.coupling})"
 
 
 @dataclass(frozen=True)

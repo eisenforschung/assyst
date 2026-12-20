@@ -61,6 +61,25 @@ def test_pickling_stretch(hydro, shear, seed, n_steps):
 
     assert np.allclose(at1.cell, at2.cell)
 
+@given(st.floats(min_value=0.01, max_value=0.8), st.integers(min_value=0, max_value=1000), st.integers(min_value=1, max_value=10))
+def test_pickling_stretch_coupled(hydro, seed, n_steps):
+    at = Atoms('Al4', positions=[[0,0,0], [1,1,1], [2,2,2], [3,3,3]], cell=[4,4,4], pbc=True)
+    s = Stretch(hydro=hydro, shear=0.0, rng=seed, coupling=(1, 1, 0))
+
+    # Progress RNG
+    for _ in range(n_steps):
+        s(at.copy())
+
+    # Pickle and unpickle
+    p = pickle.dumps(s)
+    s2 = pickle.loads(p)
+
+    # Should produce same next perturbation
+    at1 = s(at.copy())
+    at2 = s2(at.copy())
+
+    assert np.allclose(at1.cell, at2.cell)
+
 def test_pickling_series():
     at = Atoms('Al4', positions=[[0,0,0], [1,1,1], [2,2,2], [3,3,3]], cell=[4,4,4], pbc=True)
     r = Rattle(sigma=0.1, rng=42)

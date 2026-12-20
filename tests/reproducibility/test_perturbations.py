@@ -61,6 +61,15 @@ def test_perturbation_classes_reproducibility():
     at2 = s2(at.copy())
     assert np.allclose(at1.cell, at2.cell)
 
+    # Stretch class with coupled diagonal
+    for coupling in [True, (1, 1, 0)]:
+        s1 = Stretch(hydro=0.1, shear=0.1, rng=42, coupling=coupling)
+        s2 = Stretch(hydro=0.1, shear=0.1, rng=42, coupling=coupling)
+        at1 = s1(at.copy())
+        at2 = s2(at.copy())
+        assert np.allclose(at1.cell, at2.cell)
+        assert np.allclose(at1.cell, stretch(at.copy(), hydro=0.1, shear=0.1, rng=42, coupling=coupling).cell)
+
 def test_random_choice_reproducibility():
     at = Atoms('Al4', positions=[[0,0,0], [1,1,1], [2,2,2], [3,3,3]], cell=[4,4,4], pbc=True)
 
