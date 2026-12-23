@@ -84,7 +84,7 @@ def pyxtal(
         allow_exceptions (:class:`bool`): when generating multiple structures, skip symmetry groups that cannot be
             generated instead of raising: those incompatible with the requested stoichiometry (or, for molecules, with
             the molecule's point group), and those for which pyxtal gives up after `max_count` failed attempts;
-            one warning lists all failed groups, each time pyxtal gives up is additionally warned about with its reason
+            a single warning per call lists all failed groups and marks those pyxtal gave up on
         rng (:class:`int`, :class:`numpy.random.Generator`): seed or random number generator
         max_count (int): how often pyxtal tries to generate each structure before giving up; lower values fail faster
             in groups that are hard to generate, at the price of fewer structures from them
@@ -116,6 +116,7 @@ def pyxtal(
     stoich = _formula_string(species, num_ions)
 
     _rng = np.random.default_rng(rng)
+    failed_groups = []
 
     def generate(group):
         s = _pyxtal(molecular=molecular)
@@ -136,13 +137,15 @@ def pyxtal(
                 raise ValueError(
                     f"Symmetry group {group} incompatible with stoichiometry {stoich}!"
                 ) from None
+            failed_groups.append(str(group))
             return None
         except RuntimeError as e:
             # pyxtal.from_random gives up after `max_count` attempts that all produced invalid structures
-            msg = f"pyxtal gave up on symmetry group {group} with stoichiometry {stoich}: {e}"
             if not allow_exceptions:
-                raise ValueError(msg) from e
-            warn(msg, stacklevel=3)
+                raise ValueError(
+                    f"pyxtal gave up on symmetry group {group} with stoichiometry {stoich}: {e}"
+                ) from e
+            failed_groups.append(f"{group} (gave up)")
             return None
         s = s.to_ase()
         update_uuid(s, step="pyxtal")
@@ -157,17 +160,15 @@ def pyxtal(
         structures = []
         if isinstance(group, int):
             group = [group]
-        failed_groups = []
         for g in tqdm(group, desc="Spacegroups"):
             for i in range(repeat):
                 s = generate(g)
                 if s is None:
-                    failed_groups.append(g)
                     continue
                 structures.append({"atoms": s} | _structure_info(s, g, repeat=i))
         if len(failed_groups) > 0:
             warn(
-                f"Groups [{', '.join(map(str, failed_groups))}] could not be generated with stoichiometry {stoich}!",
+                f"Groups [{', '.join(failed_groups)}] could not be generated with stoichiometry {stoich}!",
                 stacklevel=2,
             )
         return structures
