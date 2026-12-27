@@ -89,10 +89,15 @@ def test_atomic_species_still_supported():
     assert sorted(atoms.get_chemical_symbols()) == ["Cr", "Fe"], "atomic species should be placed as single atoms!"
 
 
-def test_mixed_atomic_and_molecular_species_raises():
-    """Mixing atoms and molecules is not supported and must raise!"""
-    with pytest.raises(ValueError, match="Mixed crystals are not supported"):
-        pyxtal(1, species=["H2O", "Fe"], num_ions=[1, 1])
+def test_mixed_atomic_and_molecular_species():
+    """Atoms mixed with molecules should be placed as single atoms next to whole molecules!"""
+    atoms = pyxtal(14, species=["H2O", "Na", "Cl"], num_ions=[4, 2, 2], rng=0)
+    symbols = atoms.get_chemical_symbols()
+    assert len(atoms) == 16, "four waters, two Na and two Cl should give sixteen atoms!"
+    assert symbols.count("O") == 4, "there should be one O per water!"
+    assert symbols.count("H") == 8, "there should be two H per water!"
+    assert symbols.count("Na") == 2, "Na must stay a single atom!"
+    assert symbols.count("Cl") == 2, "Cl must stay a single atom!"
 
 
 def test_lowercase_molecule_name_is_molecular():
@@ -112,11 +117,17 @@ def test_pyxtal_molecule_instance_is_molecular():
     assert sorted(atoms.get_chemical_symbols()) == ["H", "H", "O"], "one water molecule should give H2O!"
 
 
-@pytest.mark.parametrize("species", [["benzene", "Fe"], ["Co", "CO"]])
-def test_mixed_species_detected_by_element_symbol(species):
-    """Element symbols are atoms and everything else is a molecule, so these lists are mixed and must raise!"""
-    with pytest.raises(ValueError, match="Mixed crystals are not supported"):
-        pyxtal(1, species=species, num_ions=[1, 1])
+@pytest.mark.parametrize(
+    "species, expected",
+    [
+        (["benzene", "Fe"], ["C"] * 6 + ["Fe"] + ["H"] * 6),
+        (["C", "CH4"], ["C", "C", "H", "H", "H", "H"]),
+    ],
+)
+def test_mixed_species_detected_by_element_symbol(species, expected):
+    """Element symbols are atoms and everything else is a molecule, so these lists are mixed!"""
+    atoms = pyxtal(1, species=species, num_ions=[1, 1], rng=0)
+    assert sorted(atoms.get_chemical_symbols()) == expected, "atoms and molecules should both be placed whole!"
 
 
 # minimum distances no structure can satisfy, so pyxtal.from_random gives up and raises RuntimeError
