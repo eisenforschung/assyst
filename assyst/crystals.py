@@ -70,8 +70,9 @@ def pyxtal(
     of :class:`dict` containing the keys `atoms`, `symmetry` and `repeat` for the ASE structure, the symmetry group
     number and which iteration it is, respectively.
 
-    `species` may also be a list of pyxtal molecule or strings specifing molecules recognized by pyxtal like "H2O".
-    In this case all species must be molecules and pyxtal will be instructed to build a molecular crystal instead.
+    `species` may also contain pyxtal molecules or strings specifing molecules recognized by pyxtal like "H2O".
+    In this case pyxtal will be instructed to build a molecular crystal instead.
+    Element symbols mixed in with molecules are placed as one-atom molecules, e.g. to build salts or hydrates.
     Depending on the point group of the molecule this can significantly restrict the space groups which can be sampled.
     Test and tread with care.
 
@@ -98,7 +99,6 @@ def pyxtal(
         ValueError: if `species` and `num_ions` are not of the same length
         ValueError: if stoichiometry and symmetry group are incompatible and allow_exceptions==False or only one structure is requested
         ValueError: if pyxtal gives up generating a structure and allow_exceptions==False or only one structure is requested
-        ValueError: if only some of `species` are molecules
     """
 
     if len(species) != len(num_ions):
@@ -109,11 +109,12 @@ def pyxtal(
     def is_atom(name):
         return isinstance(name, str) and Element.is_valid_symbol(name)
 
-    # anything that is not an element symbol is left to pyxtal to resolve as a molecule
-    molecular = not any(is_atom(name) for name in species)
-    if not molecular and not all(is_atom(name) for name in species):
-        raise ValueError("All species must be all atoms or molecules. Mixed crystals are not supported yet.")
     stoich = _formula_string(species, num_ions)
+    # anything that is not an element symbol is left to pyxtal to resolve as a molecule
+    molecular = not all(is_atom(name) for name in species)
+    if molecular:
+        # pyxtal resolves strings in molecular mode by molecule name only, so pass atoms as one-atom molecules
+        species = [Molecule([name], [[0.0, 0.0, 0.0]]) if is_atom(name) else name for name in species]
 
     _rng = np.random.default_rng(rng)
     failed_groups = []

@@ -212,6 +212,16 @@ class TestSampleIncompatibleGridPoints(unittest.TestCase):
         self.assertEqual([s.info["symmetry"] for s in structures], [1])
 
 
+class TestSampleMixedFormulas(unittest.TestCase):
+    def test_atoms_and_molecules_in_one_formula(self):
+        """A formula mixing an element and a molecule should give single atoms next to whole molecules."""
+        structures = list(sample([{"H2O": 2, "Na": 1}], [1], tolerance="molecular", rng=0))
+        self.assertEqual(len(structures), 1)
+        self.assertEqual(
+            sorted(structures[0].get_chemical_symbols()), ["H", "H", "H", "H", "Na", "O", "O"]
+        )
+
+
 class TestSampleSpaceGroupsArguments(unittest.TestCase):
     def test_invalid_dim(self):
         with self.assertRaises(ValueError):
